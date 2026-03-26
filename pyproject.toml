@@ -20,6 +20,7 @@ dependencies = [
     "pypandoc_binary",
     "python-dateutil",
     "tzlocal",
+    "css-inline",
     "rich",
 ]
 
@@ -48,7 +49,10 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-canvassync = ["py.typed"]
+canvassync = [
+    "py.typed",
+    "filters/*.lua",
+]
 
 [tool.setuptools_scm]
 
