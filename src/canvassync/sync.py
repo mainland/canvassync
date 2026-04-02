@@ -687,7 +687,7 @@ class CanvasSync:
         course_module_items = list(course_module.get_module_items())
 
         # Flatten module items
-        module_items = flatten_items(module["items"])
+        module_items = flatten_items(module.get("items", []))
 
         # Sync module items
         for idx, item in enumerate(module_items):
