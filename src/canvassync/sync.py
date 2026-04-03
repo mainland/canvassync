@@ -208,6 +208,9 @@ class CanvasSync:
     config: ConfigDict
     root: Path
 
+    _folders: list[Folder] | None = None
+    """Cached folders"""
+
     def __init__(self, config_path: Path, root: Path | None = None) -> None:
         """Read a course configuration.
 
@@ -287,8 +290,11 @@ class CanvasSync:
         Returns:
             The first folder with that name, or None if there is none.
         """
-        for folder in self.course.get_folders():
-            if folder.name == folderpath:
+        if self._folders is None:
+            self._folders = list(self.course.get_folders())
+
+        for folder in self._folders:
+            if re.sub(r"^course files/", "", folder.full_name) == folderpath:
                 return folder
 
         return None
@@ -314,7 +320,12 @@ class CanvasSync:
             if folder is None:
                 return None
 
-        for file in self.course.get_files():
+        if folder is None:
+            files = self.course.get_files()
+        else:
+            files = folder.get_files()
+
+        for file in files:
             if file.filename == filename:
                 # If folder was specified, make sure file is in folder
                 if folder is not None:
@@ -390,6 +401,13 @@ class CanvasSync:
                 filepath, parent_folder_path=parent_folder_path
             )
             if success:
+                # If we created a new folder, invalidate folder cache
+                if (
+                    self._folders is not None
+                    and self.get_folder(parent_folder_path) is None
+                ):
+                    self._folders = None
+
                 return True, self.canvas.get_file(response["id"])
 
             raise ValueError(f"Could not upload {filepath:}")
@@ -698,17 +716,32 @@ class CanvasSync:
                 item, idx, course_module_items
             )
 
+            # If the item doesn't exist we need to create it. If it does exist
+            # but we can't synchronize it (e.g., because the file has changed),
+            # we need to delete and re-create it.
+            create = False
+
             if course_module_item is None:
                 logger.debug("Not found, creating")
+                create = True
+            else:
+                if not self.sync_module_item(
+                    course_module, item, idx, course_module_item
+                ):
+                    logger.debug(
+                        "Cannot synchronize, deleting and re-creating"
+                    )
+                    course_module_item.delete()
+                    create = True
+
+            if create:
                 course_module_item = self.create_module_item(
                     course_module, item, idx
                 )
                 course_module_items.insert(idx, course_module_item)
+                # Re-fetching module items reduces churn, but it is expensive,
+                # so we suffer the temporary churn.
                 # course_module_items = list(course_module.get_module_items())
-            else:
-                logger.debug("Found %s", course_module_item.title)
-
-            self.sync_module_item(course_module, item, idx, course_module_item)
 
         # Delete extra course items
         course_module_items = list(course_module.get_module_items())
@@ -813,7 +846,7 @@ class CanvasSync:
         item: ModuleItemConfig,
         idx: int,
         course_item: ModuleItem,
-    ) -> None:
+    ) -> bool:
         """Synchronize a module item with its configuration.
 
         Args:
@@ -821,6 +854,10 @@ class CanvasSync:
             item: The configuration of the item.
             idx: The index of the item in the module.
             course_item: The module item on Canvas.
+
+        Returns:
+            True if the item was synchronized, or False if it must be deleted
+            and re-created.
 
         Raises:
             ValueError: If the type of the item differs from that of the module
@@ -867,6 +904,9 @@ class CanvasSync:
                 _, file = self.upload_file(filepath)
 
                 file.update(hidden=not item.get("published", False))
+
+                if course_item.content_id != file.id:
+                    return False
         elif the_type == "Assignment":
             assignment = self.get_assignment(item["assignment"])
 
@@ -904,11 +944,16 @@ class CanvasSync:
         logger.debug("Updating %s '%s'", course_item.type, item["title"])
         title = item["assignment"] if "assignment" in item else item["title"]
 
-        course_item.edit(
-            module_item={
-                "title": title,
-                "indent": item["indent"],
-                "published": item.get("published", False),
-                "position": idx + 1,
-            }
-        )
+        attrs = {
+            "title": title,
+            "indent": item["indent"],
+            "position": idx + 1,
+        }
+
+        # We can't unpublish a file
+        if the_type != "File":
+            attrs["published"] = item.get("published", False)
+
+        course_item.edit(module_item=attrs)
+
+        return True
