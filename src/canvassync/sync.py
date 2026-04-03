@@ -208,6 +208,9 @@ class CanvasSync:
     config: ConfigDict
     root: Path
 
+    _folders: list[Folder] | None = None
+    """Cached folders"""
+
     def __init__(self, config_path: Path, root: Path | None = None) -> None:
         """Read a course configuration.
 
@@ -287,7 +290,10 @@ class CanvasSync:
         Returns:
             The first folder with that name, or None if there is none.
         """
-        for folder in self.course.get_folders():
+        if self._folders is None:
+            self._folders = list(self.course.get_folders())
+
+        for folder in self._folders:
             if re.sub(r"^course files/", "", folder.full_name) == folderpath:
                 return folder
 
@@ -390,6 +396,13 @@ class CanvasSync:
                 filepath, parent_folder_path=parent_folder_path
             )
             if success:
+                # If we created a new folder, invalidate folder cache
+                if (
+                    self._folders is not None
+                    and self.get_folder(parent_folder_path) is None
+                ):
+                    self._folders = None
+
                 return True, self.canvas.get_file(response["id"])
 
             raise ValueError(f"Could not upload {filepath:}")
