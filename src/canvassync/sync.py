@@ -288,7 +288,7 @@ class CanvasSync:
             The first folder with that name, or None if there is none.
         """
         for folder in self.course.get_folders():
-            if folder.name == folderpath:
+            if re.sub(r"^course files/", "", folder.full_name) == folderpath:
                 return folder
 
         return None
