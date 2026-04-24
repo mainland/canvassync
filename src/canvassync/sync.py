@@ -583,6 +583,19 @@ class CanvasSync:
                 extra_args=extra_args,
             )
 
+        return self.postprocess_html(html, source)
+
+    def postprocess_html(self, html: str, source: TextSource) -> str:
+        """Postprocess rendered HTML for Canvas.
+
+        Args:
+            html: The rendered HTML.
+            source: The path or text that `html` was rendered from. Images and
+                a co-located CSS file are found relative to a path.
+
+        Returns:
+            The HTML with its CSS inlined and its images uploaded to Canvas.
+        """
         # Attach co-located CSS file if it exists.
         if isinstance(source, Path):
             css_path = self.root / source.with_suffix(".css")
