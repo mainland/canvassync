@@ -225,24 +225,17 @@ class SyncCommand(Command):
             return -1
 
     def dump(self, args: Namespace) -> None:
-        """Dump the configuration and the modules on Canvas.
+        """Dump the modules on Canvas.
 
         Args:
             args: The parsed arguments.
         """
-        print(self.sync_obj.config)
-        print(yaml.dump(self.sync_obj.config))
-
         for module in self.sync_obj.course.get_modules():
             print(module.name)
 
             for item in module.get_module_items():
                 indent = " " * item.indent
                 print(f"{indent:}{item.title:} ({item.type:})")
-                if item.type == "Page":
-                    page = self.sync_obj.course.get_page(item.page_url)
-                    # print(page.body)
-                    page.edit(wiki_page={"body": "<p>Boop!</p>"})
 
     def sync(self, args: Namespace) -> None:
         """Synchronize the course.
