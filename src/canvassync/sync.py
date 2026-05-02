@@ -625,12 +625,19 @@ class CanvasSync:
 
         return soup.prettify()
 
-    def sync(self, limits: list[str] | None = None) -> None:
+    def sync(
+        self,
+        limits: list[str] | None = None,
+        status_callback: Callable[[str, str | None], None] | None = None,
+    ) -> None:
         """Synchronize the course.
 
         Args:
             limits: Keywords that select the modules to synchronize. Defaults
                 to all modules.
+            status_callback: Called with the name of the module and the title
+                of the item being synchronized, or `None` for the module
+                itself.
         """
         self.sync_syllabus(self.course)
 
@@ -644,7 +651,12 @@ class CanvasSync:
                     module={"name": module["name"], "position": idx}
                 )
 
-            self.sync_module(module, course_module, pred=make_filter(limits))
+            self.sync_module(
+                module,
+                course_module,
+                pred=make_filter(limits),
+                status_callback=status_callback,
+            )
 
     def sync_syllabus(self, course: Course) -> None:
         """Synchronize the course syllabus.
@@ -706,6 +718,7 @@ class CanvasSync:
         module: ModuleItemConfig,
         course_module: Module,
         pred: Callable[[str], bool] | None = None,
+        status_callback: Callable[[str, str | None], None] | None = None,
     ) -> None:
         """Synchronize a module and its items.
 
@@ -717,9 +730,15 @@ class CanvasSync:
             pred: A predicate on module names. The module is skipped if the
                 predicate rejects its name. Defaults to synchronizing every
                 module.
+            status_callback: Called with the name of the module and the title
+                of the item being synchronized, or `None` for the module
+                itself.
         """
         if pred is not None and not pred(course_module.name):
             return
+
+        if status_callback is not None:
+            status_callback(module["name"], None)
 
         logger.debug("Synchronizing module '%s'", module["name"])
         course_module.edit(
@@ -749,6 +768,9 @@ class CanvasSync:
 
         # Sync module items
         for idx, item in enumerate(module_items):
+            if status_callback is not None:
+                status_callback(module["name"], item["title"])
+
             logger.debug("Looking for %s", item["title"])
             course_module_item = self.find_module_item(
                 item, idx, course_module_items
