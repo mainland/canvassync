@@ -20,6 +20,9 @@ syllabus: syllabus/syllabus.md
 modules:
   - name: "Getting Started"
     published: true
+    # Module item synchronization defaults to true. Set sync: false to update
+    # module metadata without changing the items below.
+    sync: true
     items:
       - title: "Welcome"
         published: true

@@ -629,6 +629,7 @@ class CanvasSync:
         self,
         limits: list[str] | None = None,
         status_callback: Callable[[str, str | None], None] | None = None,
+        force_sync: bool = False,
     ) -> None:
         """Synchronize the course.
 
@@ -638,6 +639,8 @@ class CanvasSync:
             status_callback: Called with the name of the module and the title
                 of the item being synchronized, or `None` for the module
                 itself.
+            force_sync: Whether to synchronize module items of modules that set
+                `sync` to false.
         """
         self.sync_syllabus(self.course)
 
@@ -656,6 +659,7 @@ class CanvasSync:
                 course_module,
                 pred=make_filter(limits),
                 status_callback=status_callback,
+                force_sync=force_sync,
             )
 
     def sync_syllabus(self, course: Course) -> None:
@@ -719,6 +723,7 @@ class CanvasSync:
         course_module: Module,
         pred: Callable[[str], bool] | None = None,
         status_callback: Callable[[str, str | None], None] | None = None,
+        force_sync: bool = False,
     ) -> None:
         """Synchronize a module and its items.
 
@@ -733,6 +738,8 @@ class CanvasSync:
             status_callback: Called with the name of the module and the title
                 of the item being synchronized, or `None` for the module
                 itself.
+            force_sync: Whether to synchronize module items of modules that set
+                `sync` to false.
         """
         if pred is not None and not pred(course_module.name):
             return
@@ -759,6 +766,12 @@ class CanvasSync:
                     != dateutil.parser.isoparse(getattr(module, date_attr))
                 ):
                     course_module.edit(module={date_attr: dt.isoformat()})
+
+        if not force_sync and not module.get("sync", True):
+            logger.debug(
+                "Skipping module item sync for module '%s'", module["name"]
+            )
+            return
 
         # Get all course module items
         course_module_items = list(course_module.get_module_items())

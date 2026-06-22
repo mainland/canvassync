@@ -170,6 +170,13 @@ class SyncCommand(Command):
             "sync", help="Synchronize with Canvas"
         )
         sync_parser.add_argument("--limit", action="append", default=None)
+        sync_parser.add_argument(
+            "--force-sync",
+            "--force",
+            action="store_true",
+            default=False,
+            help="synchronize module items even when a module has sync: false",
+        )
         sync_parser.set_defaults(func=self.sync)
 
         #
@@ -252,7 +259,10 @@ class SyncCommand(Command):
             args: The parsed arguments.
         """
         if args.quiet:
-            self.sync_obj.sync(limits=args.limit)
+            self.sync_obj.sync(
+                limits=args.limit,
+                force_sync=args.force_sync,
+            )
             return
 
         console = Console()
@@ -271,6 +281,7 @@ class SyncCommand(Command):
             self.sync_obj.sync(
                 limits=args.limit,
                 status_callback=update_status,
+                force_sync=args.force_sync,
             )
 
     def render(self, args: Namespace) -> None:

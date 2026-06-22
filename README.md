@@ -64,6 +64,8 @@ Common commands:
   assignment metadata.
 - `sync --limit TEXT`: synchronize only modules whose names match `TEXT`.
   Repeat `--limit` to match more than one module.
+- `sync --force-sync`: synchronize module items even for modules with
+  `sync: false`. `--force` is an alias.
 - `render PATH`: render one Markdown file to HTML without updating Canvas pages
   or modules. Local images may still be uploaded during rendering.
 - `render PATH --output rendered.html`: render Markdown to an output file.
@@ -179,6 +181,9 @@ Each module supports:
 
 - `name`: module name.
 - `published`: whether the module is published. Defaults to `false`.
+- `sync`: whether module items are synchronized. Defaults to `true`; set to
+  `false` to update module metadata without creating, updating, reordering, or
+  deleting items. Use `sync --force-sync` to override this.
 - `unlock_at`: optional date/time string.
 - `items`: ordered list of module items.
 
