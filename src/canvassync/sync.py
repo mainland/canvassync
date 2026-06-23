@@ -499,6 +499,30 @@ class CanvasSync:
 
             raise ValueError(f"Could not upload {filepath:}")
 
+    def sync_file_visibility(self, file: File, item: ModuleItemConfig) -> None:
+        """Synchronize the visibility of a Canvas file.
+
+        Args:
+            file: The file on Canvas.
+            item: The module item's configuration, whose published state and
+                availability dates the file takes.
+        """
+        published = item.get("published", False)
+        attrs: dict[str, Any] = {"hidden": not published}
+
+        for date_attr in ["unlock_at", "lock_at"]:
+            if date_attr in item:
+                attrs[date_attr] = parse_datetime(item[date_attr]).isoformat()
+
+        if "locked" in item:
+            attrs["locked"] = item["locked"]
+        elif published:
+            # unlock_at/lock_at carry scheduled availability. The locked flag
+            # is Canvas's separate manual lock.
+            attrs["locked"] = False
+
+        file.update(**attrs)
+
     def get_page(self, id_or_url: str) -> Page:
         """Get a page.
 
@@ -1194,6 +1218,7 @@ class CanvasSync:
         elif the_type == "File":
             filepath: Path = self.root / Path(item["file"])
             _, file = self.upload_file(filepath)
+            self.sync_file_visibility(file, item)
 
             attrs["content_id"] = file.id
         elif the_type == "Assignment":
@@ -1297,7 +1322,7 @@ class CanvasSync:
             else:
                 _, file = self.upload_file(filepath)
 
-                file.update(hidden=not item.get("published", False))
+                self.sync_file_visibility(file, item)
 
                 if course_item.content_id != file.id:
                     return False

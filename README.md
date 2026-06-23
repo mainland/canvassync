@@ -220,7 +220,10 @@ module items.
 - `page`: render a Markdown file and create or update a Canvas page.
 - `page_contents`: render inline Markdown text and create or update a Canvas
   page.
-- `file`: upload a local file and add it to the module.
+- `file`: upload a local file and add it to the module. Optional file
+  availability fields include `unlock_at`, `lock_at`, and `locked`. To show a
+  file link but keep the file locked until a date, use `published: true` with
+  `unlock_at`.
 - `url`: add an external URL. Use `new_tab: true` to open it in a new tab.
 - `external_tool`: add an LTI/external tool URL. Use `external_tool_id` for the
   Canvas external tool content ID and `new_tab: true` to open it in a new tab.
