@@ -186,8 +186,33 @@ Each module supports:
 - `sync`: whether module items are synchronized. Defaults to `true`; set to
   `false` to update module metadata without creating, updating, reordering, or
   deleting items. Use `sync --force-sync` to override this.
-- `unlock_at`: optional date/time string.
+- `unlock_at`: optional date/time string. This corresponds to **Lock until** in
+  the Canvas module settings.
+- `assign_to`: optional list of Canvas module assignment overrides. Omit this
+  key to leave existing Canvas overrides unchanged; use `assign_to: []` to
+  clear overrides and assign the module to everyone.
 - `items`: ordered list of module items.
+
+Each `assign_to` entry must target exactly one section, student list, or group:
+
+- `section`: Canvas section name. CanvasSync resolves this to a section ID.
+- `course_section_id`: Canvas section ID.
+- `student_ids`: list of Canvas user IDs.
+- `group_id`: Canvas group ID.
+- `title`: optional override title. Defaults to the section name, group ID, or
+  `Assigned students`.
+
+For example:
+
+```yaml
+modules:
+  - name: "Week 1"
+    unlock_at: "1/12/2026 9:00am"
+    assign_to:
+      - section: "Online"
+      - title: "Selected students"
+        student_ids: [101, 102]
+```
 
 Each item needs a `title` and one content key. Nested `items` become indented
 module items.
@@ -195,8 +220,13 @@ module items.
 - `page`: render a Markdown file and create or update a Canvas page.
 - `page_contents`: render inline Markdown text and create or update a Canvas
   page.
-- `file`: upload a local file and add it to the module.
+- `file`: upload a local file and add it to the module. Optional file
+  availability fields include `unlock_at`, `lock_at`, and `locked`. To show a
+  file link but keep the file locked until a date, use `published: true` with
+  `unlock_at`.
 - `url`: add an external URL. Use `new_tab: true` to open it in a new tab.
+- `external_tool`: add an LTI/external tool URL. Use `external_tool_id` for the
+  Canvas external tool content ID and `new_tab: true` to open it in a new tab.
 - `assignment`: link an existing Canvas assignment. Optional fields include
   `description`, `description_contents`, `points_possible`, `unlock_at`,
   `due_at`, and `lock_at`.
