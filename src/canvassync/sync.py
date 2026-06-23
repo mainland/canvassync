@@ -18,6 +18,7 @@ import tzlocal
 import yaml
 from bs4 import BeautifulSoup
 from canvasapi import Canvas
+from canvasapi import __version__ as canvasapi_version
 from canvasapi.assignment import Assignment
 from canvasapi.course import Course
 from canvasapi.file import File
@@ -37,6 +38,9 @@ type ConfigDict = dict[str, Any]
 
 type ModuleItemConfig = dict[str, Any]
 """The configuration of one module item."""
+
+type ModuleAssignmentOverrideConfig = dict[str, Any]
+"""The configuration of one module assignment override."""
 
 
 def normalize_html(html: str) -> str:
@@ -313,6 +317,54 @@ class CanvasSync:
         for assignment in assignments:
             if assignment.name == name:
                 return assignment
+
+        return None
+
+    @cached_property
+    def course_sections(self) -> list[Any]:
+        """The sections of the Canvas course.
+
+        Returns:
+            The course sections, fetched once.
+        """
+        return list(self.course.get_sections())
+
+    def resolve_section_id(self, name: str) -> int:
+        """Resolve a Canvas course section name to its ID.
+
+        Args:
+            name: The name of the section.
+
+        Returns:
+            The identifier of the section with that name.
+
+        Raises:
+            ValueError: If no section, or more than one, has that name.
+        """
+        matches = [
+            section for section in self.course_sections if section.name == name
+        ]
+
+        if len(matches) == 1:
+            return cast(int, matches[0].id)
+
+        if len(matches) == 0:
+            raise ValueError(f"Cannot find Canvas section '{name}'")
+
+        raise ValueError(f"Multiple Canvas sections are named '{name}'")
+
+    def section_name(self, section_id: int | str) -> str | None:
+        """Find the name of a Canvas course section.
+
+        Args:
+            section_id: The identifier of the section.
+
+        Returns:
+            The name of the section, or None if there is no such section.
+        """
+        for section in self.course_sections:
+            if str(section.id) == str(section_id):
+                return cast(str, section.name)
 
         return None
 
@@ -701,6 +753,244 @@ class CanvasSync:
                 logger.debug("Updating course syllabus")
                 course.update(course={"syllabus_body": html})
 
+    def get_module_assignment_overrides(
+        self, course_module: Module
+    ) -> list[ModuleAssignmentOverrideConfig]:
+        """Get the assignment overrides of a Canvas module.
+
+        Args:
+            course_module: The module on Canvas.
+
+        Returns:
+            The overrides that Canvas reports.
+        """
+        response = course_module._requester.request(
+            "GET",
+            "courses/"
+            f"{course_module.course_id}/modules/"
+            f"{course_module.id}/assignment_overrides",
+            per_page=100,
+        )
+
+        return cast(list[ModuleAssignmentOverrideConfig], response.json())
+
+    def update_module_assignment_overrides(
+        self,
+        course_module: Module,
+        overrides: list[ModuleAssignmentOverrideConfig],
+    ) -> None:
+        """Replace the assignment overrides of a Canvas module.
+
+        Args:
+            course_module: The module on Canvas.
+            overrides: The overrides that the module should have.
+        """
+        requester = course_module._requester
+        url = (
+            f"{requester.base_url}courses/{course_module.course_id}/"
+            f"modules/{course_module.id}/assignment_overrides"
+        )
+        headers = {
+            "Authorization": f"Bearer {requester.access_token}",
+            "Content-Type": "application/json",
+            "User-Agent": f"python-canvasapi/{canvasapi_version}",
+        }
+
+        response = requester._session.put(
+            url,
+            headers=headers,
+            json={"overrides": overrides},
+        )
+        response.raise_for_status()
+
+    def normalize_module_assignment_override(
+        self, override: ModuleAssignmentOverrideConfig
+    ) -> ModuleAssignmentOverrideConfig:
+        """Convert a configuration override into Canvas API fields.
+
+        Args:
+            override: The override as the configuration gives it.
+
+        Returns:
+            The override in the form that the Canvas API takes.
+
+        Raises:
+            ValueError: If the override does not name exactly one target.
+        """
+        normalized: ModuleAssignmentOverrideConfig = {}
+
+        if "id" in override:
+            normalized["id"] = override["id"]
+
+        if "title" in override:
+            normalized["title"] = override["title"]
+
+        if "section" in override:
+            normalized["course_section_id"] = self.resolve_section_id(
+                override["section"]
+            )
+        elif "course_section_id" in override:
+            normalized["course_section_id"] = override["course_section_id"]
+
+        if "student_ids" in override:
+            normalized["student_ids"] = override["student_ids"]
+
+        if "group_id" in override:
+            normalized["group_id"] = override["group_id"]
+
+        targets = [
+            key
+            for key in ["course_section_id", "student_ids", "group_id"]
+            if key in normalized
+        ]
+        if len(targets) != 1:
+            raise ValueError(
+                "module assign_to entries must define exactly one of "
+                "section, course_section_id, student_ids, or group_id"
+            )
+
+        if "title" not in normalized:
+            normalized["title"] = self.module_assignment_override_title(
+                normalized
+            )
+
+        return normalized
+
+    def module_assignment_override_title(
+        self, override: ModuleAssignmentOverrideConfig
+    ) -> str:
+        """Choose a default title for a module assignment override.
+
+        Args:
+            override: The override in Canvas API form.
+
+        Returns:
+            A title that names the override's target.
+        """
+        if "course_section_id" in override:
+            section_name = self.section_name(override["course_section_id"])
+            if section_name is not None:
+                return section_name
+
+            return f"Section {override['course_section_id']}"
+
+        if "group_id" in override:
+            return f"Group {override['group_id']}"
+
+        return "Assigned students"
+
+    def module_assignment_override_key(
+        self, override: ModuleAssignmentOverrideConfig
+    ) -> tuple[str, str | tuple[str, ...]] | None:
+        """Compute a key that matches an override across representations.
+
+        Args:
+            override: The override, in configuration or Canvas form.
+
+        Returns:
+            A key naming the override's target, or None if it has none.
+        """
+        if "course_section_id" in override:
+            return ("section", str(override["course_section_id"]))
+
+        if "course_section" in override:
+            section = cast(ConfigDict | None, override["course_section"])
+            if section is not None:
+                return ("section", str(section["id"]))
+
+        if "group_id" in override:
+            return ("group", str(override["group_id"]))
+
+        if "group" in override:
+            group = cast(ConfigDict | None, override["group"])
+            if group is not None:
+                return ("group", str(group["id"]))
+
+        if "student_ids" in override:
+            student_ids = cast(list[int | str], override["student_ids"])
+            return (
+                "students",
+                tuple(sorted(str(student_id) for student_id in student_ids)),
+            )
+
+        if "students" in override:
+            students = cast(list[ConfigDict] | None, override["students"])
+            if students is not None:
+                return (
+                    "students",
+                    tuple(sorted(str(student["id"]) for student in students)),
+                )
+
+        return None
+
+    def merge_module_assignment_override_ids(
+        self,
+        desired: list[ModuleAssignmentOverrideConfig],
+        current: list[ModuleAssignmentOverrideConfig],
+    ) -> list[ModuleAssignmentOverrideConfig]:
+        """Keep existing override identifiers where the targets match.
+
+        Args:
+            desired: The overrides that the configuration asks for.
+            current: The overrides that Canvas has.
+
+        Returns:
+            The desired overrides, with an identifier added wherever Canvas has
+            an override for the same target.
+        """
+        current_by_key: dict[
+            tuple[str, str | tuple[str, ...]], ModuleAssignmentOverrideConfig
+        ] = {}
+        for override in current:
+            key = self.module_assignment_override_key(override)
+            if key is not None:
+                current_by_key[key] = override
+
+        merged = []
+        for override in desired:
+            merged_override = dict(override)
+            key = self.module_assignment_override_key(merged_override)
+            current_override = (
+                current_by_key.get(key) if key is not None else None
+            )
+
+            if (
+                current_override is not None
+                and "id" in current_override
+                and "id" not in merged_override
+            ):
+                merged_override["id"] = current_override["id"]
+
+            merged.append(merged_override)
+
+        return merged
+
+    def sync_module_assignment_overrides(
+        self,
+        module: ModuleItemConfig,
+        course_module: Module,
+    ) -> None:
+        """Synchronize the assignment overrides of a Canvas module.
+
+        Args:
+            module: The module's configuration.
+            course_module: The module on Canvas.
+        """
+        if "assign_to" not in module:
+            return
+
+        desired = [
+            self.normalize_module_assignment_override(override)
+            for override in cast(
+                list[ModuleAssignmentOverrideConfig],
+                module["assign_to"],
+            )
+        ]
+        current = self.get_module_assignment_overrides(course_module)
+        merged = self.merge_module_assignment_override_ids(desired, current)
+
+        self.update_module_assignment_overrides(course_module, merged)
+
     def find_module_item(
         self, item: ModuleItemConfig, idx: int, module_items: list[ModuleItem]
     ) -> ModuleItem | None:
@@ -788,6 +1078,8 @@ class CanvasSync:
                     != dateutil.parser.isoparse(getattr(module, date_attr))
                 ):
                     course_module.edit(module={date_attr: dt.isoformat()})
+
+        self.sync_module_assignment_overrides(module, course_module)
 
         if not force_sync and not module.get("sync", True):
             logger.debug(
