@@ -197,6 +197,8 @@ module items.
   page.
 - `file`: upload a local file and add it to the module.
 - `url`: add an external URL. Use `new_tab: true` to open it in a new tab.
+- `external_tool`: add an LTI/external tool URL. Use `external_tool_id` for the
+  Canvas external tool content ID and `new_tab: true` to open it in a new tab.
 - `assignment`: link an existing Canvas assignment. Optional fields include
   `description`, `description_contents`, `points_possible`, `unlock_at`,
   `due_at`, and `lock_at`.

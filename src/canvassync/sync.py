@@ -149,7 +149,9 @@ def flatten_items(
     return result
 
 
-ItemType = Literal["Page", "ExternalUrl", "SubHeader", "File", "Assignment"]
+ItemType = Literal[
+    "Page", "ExternalUrl", "ExternalTool", "SubHeader", "File", "Assignment"
+]
 
 
 def item_type(item: ModuleItemConfig) -> ItemType:
@@ -170,6 +172,9 @@ def item_type(item: ModuleItemConfig) -> ItemType:
 
     if "url" in item:
         return "ExternalUrl"
+
+    if "external_tool" in item:
+        return "ExternalTool"
 
     if "file" in item:
         return "File"
@@ -885,6 +890,13 @@ class CanvasSync:
         elif the_type == "ExternalUrl":
             attrs["external_url"] = item["url"]
             attrs["new_tab"] = item.get("new_tab", False)
+        elif the_type == "ExternalTool":
+            if "external_tool_id" not in item:
+                raise ValueError("ExternalTool items require external_tool_id")
+
+            attrs["content_id"] = item["external_tool_id"]
+            attrs["external_url"] = item["external_tool"]
+            attrs["new_tab"] = item.get("new_tab", False)
         elif the_type == "SubHeader":
             pass
         elif the_type == "File":
@@ -965,6 +977,18 @@ class CanvasSync:
         elif the_type == "ExternalUrl":
             if course_item.external_url != item["url"]:
                 attrs["external_url"] = item["url"]
+
+            if course_item.new_tab != item.get("new_tab", False):
+                attrs["new_tab"] = item.get("new_tab", False)
+        elif the_type == "ExternalTool":
+            external_tool_id = item.get("external_tool_id")
+            if external_tool_id is not None and str(
+                course_item.content_id
+            ) != str(external_tool_id):
+                return False
+
+            if course_item.external_url != item["external_tool"]:
+                attrs["external_url"] = item["external_tool"]
 
             if course_item.new_tab != item.get("new_tab", False):
                 attrs["new_tab"] = item.get("new_tab", False)
