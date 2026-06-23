@@ -307,13 +307,17 @@ class SyncCommand(Command):
         courses = self.sync_obj.canvas.get_courses()
 
         for course in courses:
-            if hasattr(course, "sis_course_id"):
-                print(
-                    f"Course Name: {course.name}, "
-                    f"SIS ID: '{course.sis_course_id}'"
-                )
-            else:
-                print(f"Course Name: {course.name}")
+            parts = [f"Course Name: {course.name}"]
+
+            course_id = getattr(course, "id", None)
+            if course_id is not None:
+                parts.append(f"Course ID: {course_id}")
+
+            sis_course_id = getattr(course, "sis_course_id", None)
+            if sis_course_id:
+                parts.append(f"SIS ID: '{sis_course_id}'")
+
+            print(", ".join(parts))
 
     def roster(self, args: Namespace) -> None:
         """Print the roster of the course.

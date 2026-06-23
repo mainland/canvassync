@@ -251,9 +251,14 @@ class CanvasSync:
         return cast(str, self.config["api_key"])
 
     @property
-    def course_sis(self) -> str:
-        """The SIS identifier of the course."""
-        return cast(str, self.config["course_sis"])
+    def course_sis(self) -> str | None:
+        """The SIS identifier of the course, if it has one."""
+        return cast(str | None, self.config.get("course_sis"))
+
+    @property
+    def course_id(self) -> int | str | None:
+        """The Canvas identifier of the course, if there is one."""
+        return cast(int | str | None, self.config.get("course_id"))
 
     @cached_property
     def canvas(self) -> Canvas:
@@ -270,8 +275,20 @@ class CanvasSync:
 
         Returns:
             The course that the configuration names.
+
+        Raises:
+            ValueError: If the configuration has neither a course SIS
+                identifier nor a course identifier.
         """
         kwargs = {"include[]": "syllabus_body"}
+
+        if self.course_id is not None:
+            return self.canvas.get_course(self.course_id, **kwargs)
+
+        if self.course_sis is None:
+            raise ValueError(
+                "config must define either course_sis or course_id"
+            )
 
         return self.canvas.get_course(
             self.course_sis, use_sis_id=True, **kwargs

@@ -1,6 +1,8 @@
 api_url: "https://canvas.instructure.com"
 api_key: "replace-with-your-canvas-api-token"
 course_sis: "COURSE SIS ID"
+# For courses without a SIS ID, remove course_sis and use course_id instead:
+# course_id: 12345
 
 # Optional metadata passed to Pandoc when Markdown is rendered.
 pandoc_metadata:

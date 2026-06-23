@@ -22,11 +22,11 @@ cp config.yaml.sample config.yaml
 Edit `config.yaml` and set at least:
 
 - `api_url`
-- `course_sis`
+- `course_sis` or `course_id`
 - `modules`
 
-If you do not know the `course_sis` value, see
-[Finding the course SIS ID](#finding-the-course-sis-id).
+If you do not know the `course_sis` value, or the course does not have one, see
+[Finding the course identifier](#finding-the-course-identifier).
 
 Then pass your Canvas API access token on the command line. If you do not have
 one yet, see [Canvas API access token](#canvas-api-access-token).
@@ -39,8 +39,7 @@ canvas-sync --config config.yaml --api-key "$CANVAS_API_KEY" courses
 When the course lookup works, run a limited sync first:
 
 ```bash
-canvas-sync --config config.yaml --api-key "$CANVAS_API_KEY" \
-  sync --limit "Week 1"
+canvas-sync --config config.yaml --api-key "$CANVAS_API_KEY" sync --limit "Week 1"
 ```
 
 Then run the full sync:
@@ -59,7 +58,8 @@ canvas-sync --config config.yaml --api-key "$CANVAS_API_KEY" sync
 
 Common commands:
 
-- `courses`: list courses visible to the Canvas API token.
+- `courses`: list courses visible to the Canvas API token, including Canvas
+  course IDs and SIS IDs when available.
 - `sync`: synchronize the configured syllabus, modules, pages, files, URLs, and
   assignment metadata.
 - `sync --limit TEXT`: synchronize only modules whose names match `TEXT`.
@@ -165,6 +165,8 @@ Top-level keys:
   `--api-key` on the command line.
 - `course_sis`: Canvas SIS course ID to synchronize. This value may contain
   spaces, so quote it in YAML.
+- `course_id`: Canvas numeric course ID to synchronize when a course does not
+  have a SIS ID. Use either `course_sis` or `course_id`.
 - `pandoc_metadata`: optional metadata passed to Pandoc when rendering
   Markdown.
 - `vars`: optional global variables promoted directly into Jinja templates. Use
@@ -206,7 +208,7 @@ module items.
 Paths are resolved relative to the config file directory unless `--root` is
 provided.
 
-### Finding the course SIS ID
+### Finding the course identifier
 
 To find a course SIS ID in Canvas, open the course in your browser and go to
 **Settings**. On the **Course Details** tab, look for **SIS ID**. Copy that
@@ -214,6 +216,22 @@ value exactly, including any spaces:
 
 ```yaml
 course_sis: "SIS EXAMPLE 202535"
+```
+
+If the course does not have a SIS ID, use the numeric Canvas course ID instead.
+It is usually the number in the course URL, for example `12345` in
+`https://canvas.example.edu/courses/12345`.
+
+You can also list courses visible to your API token:
+
+```bash
+canvas-sync --config config.yaml --api-key "$CANVAS_API_KEY" courses
+```
+
+Then copy the `Course ID` value:
+
+```yaml
+course_id: 12345
 ```
 
 ### Markdown rendering
