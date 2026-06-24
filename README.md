@@ -445,6 +445,18 @@ source .venv/bin/activate
 pre-commit install
 ```
 
+Run the test suite directly during development:
+
+```bash
+pytest
+```
+
+Run the isolated tox environments before opening a larger change:
+
+```bash
+tox
+```
+
 Run all configured hooks manually:
 
 ```bash
