@@ -84,6 +84,8 @@ Note the following:
 - Module and item order in `config.yaml` matter and are reflected in Canvas.
 - Extra Canvas module items after the configured items may be deleted.
 - Assignments referenced with `assignment:` must already exist in Canvas.
+- Classic quizzes referenced with `quiz:` are created when missing, but
+  existing quizzes are not modified.
 - Local files referenced with `file:`, `page:`, `description:`, or `syllabus:`
   are resolved relative to the config file directory unless `--root` is
   provided.
@@ -184,8 +186,9 @@ Each module supports:
 - `name`: module name.
 - `published`: whether the module is published. Defaults to `false`.
 - `sync`: whether module items are synchronized. Defaults to `true`; set to
-  `false` to update module metadata without creating, updating, reordering, or
-  deleting items. Use `sync --force-sync` to override this.
+  `false` to update module metadata without changing the module publish flag or
+  creating, updating, reordering, or deleting items. Use `sync --force-sync` to
+  override this.
 - `unlock_at`: optional date/time string. This corresponds to **Lock until** in
   the Canvas module settings.
 - `assign_to`: optional list of Canvas module assignment overrides. Omit this
@@ -230,6 +233,9 @@ module items.
 - `assignment`: link an existing Canvas assignment. Optional fields include
   `description`, `description_contents`, `points_possible`, `unlock_at`,
   `due_at`, and `lock_at`.
+- `quiz`: link an existing classic Canvas quiz by title, or create an empty
+  classic quiz with that title if one does not exist. CanvasSync does not
+  update quiz settings, questions, or descriptions.
 - `vars`: item-specific template variables. These are available when rendering
   that item's `page`, `page_contents`, assignment `description`, or assignment
   `description_contents`, and override top-level `vars` with the same name.

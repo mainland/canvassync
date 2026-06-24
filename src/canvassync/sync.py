@@ -25,6 +25,7 @@ from canvasapi.file import File
 from canvasapi.folder import Folder
 from canvasapi.module import Module, ModuleItem
 from canvasapi.page import Page
+from canvasapi.quiz import Quiz
 from jinja2 import Environment, FileSystemLoader
 from rich import print
 
@@ -154,7 +155,13 @@ def flatten_items(
 
 
 ItemType = Literal[
-    "Page", "ExternalUrl", "ExternalTool", "SubHeader", "File", "Assignment"
+    "Page",
+    "ExternalUrl",
+    "ExternalTool",
+    "SubHeader",
+    "File",
+    "Assignment",
+    "Quiz",
 ]
 
 
@@ -185,6 +192,9 @@ def item_type(item: ModuleItemConfig) -> ItemType:
 
     if "assignment" in item:
         return "Assignment"
+
+    if "quiz" in item:
+        return "Quiz"
 
     return "SubHeader"
 
@@ -317,6 +327,23 @@ class CanvasSync:
         for assignment in assignments:
             if assignment.name == name:
                 return assignment
+
+        return None
+
+    def get_quiz(self, title: str) -> Quiz | None:
+        """Find a classic Canvas quiz by title.
+
+        Args:
+            title: The title of the quiz.
+
+        Returns:
+            The first quiz with that title, or None if there is none.
+        """
+        quizzes = self.course.get_quizzes()
+
+        for quiz in quizzes:
+            if quiz.title == title:
+                return quiz
 
         return None
 
@@ -1225,6 +1252,10 @@ class CanvasSync:
             assignment = self.sync_assignment_item(item)
 
             attrs["content_id"] = assignment.id
+        elif the_type == "Quiz":
+            quiz = self.sync_quiz_item(item)
+
+            attrs["content_id"] = quiz.id
         else:
             raise ValueError(f"Can't create item type {the_type:}")
 
@@ -1330,6 +1361,10 @@ class CanvasSync:
             assignment = self.sync_assignment_item(item)
 
             attrs["content_id"] = assignment.id
+        elif the_type == "Quiz":
+            quiz = self.sync_quiz_item(item)
+
+            attrs["content_id"] = quiz.id
         else:
             raise ValueError(f"Can't handle item type {the_type:}")
 
@@ -1342,6 +1377,24 @@ class CanvasSync:
         course_item.edit(module_item=attrs)
 
         return True
+
+    def sync_quiz_item(self, item: ModuleItemConfig) -> Quiz:
+        """Find or create a classic Canvas quiz without modifying it.
+
+        Args:
+            item: The module item's configuration.
+
+        Returns:
+            The quiz on Canvas.
+        """
+        title = cast(str, item["quiz"])
+        quiz = self.get_quiz(title)
+
+        if quiz is not None:
+            return quiz
+
+        logger.debug("Creating classic quiz '%s'", title)
+        return self.course.create_quiz({"title": title})
 
     def sync_assignment_item(self, item: ModuleItemConfig) -> Assignment:
         """Synchronize an assignment with a module item's configuration.
