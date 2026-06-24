@@ -1084,12 +1084,10 @@ class CanvasSync:
             status_callback(module["name"], None)
 
         logger.debug("Synchronizing module '%s'", module["name"])
-        course_module.edit(
-            module={
-                "name": module["name"],
-                "published": module.get("published", False),
-            }
-        )
+        module_attrs: dict[str, Any] = {"name": module["name"]}
+        if force_sync or module.get("sync", True):
+            module_attrs["published"] = module.get("published", False)
+        course_module.edit(module=module_attrs)
 
         # Set date attributes
         for date_attr in ["unlock_at"]:
