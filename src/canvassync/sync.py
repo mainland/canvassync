@@ -597,10 +597,12 @@ class CanvasSync:
             text = source
 
         loader = FileSystemLoader(self.root)
+        # Avoid treating Pandoc Markdown identifiers like {#section} as Jinja
+        # comments, while preserving block tags such as {% include %}.
         env = Environment(
             loader=loader,
-            comment_start_string="{%",
-            comment_end_string="%}",
+            comment_start_string="{##",
+            comment_end_string="##}",
         )
 
         # Add filters
