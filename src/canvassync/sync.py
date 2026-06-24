@@ -25,9 +25,10 @@ from canvasapi.file import File
 from canvasapi.folder import Folder
 from canvasapi.module import Module, ModuleItem
 from canvasapi.page import Page
-from canvasapi.quiz import Quiz
 from jinja2 import Environment, FileSystemLoader
 from rich import print
+
+from .quiz import QuizSyncMixin
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +218,7 @@ def get_page_source(item: ModuleItemConfig) -> TextSource:
         return cast(str, item["page_contents"])
 
 
-class CanvasSync:
+class CanvasSync(QuizSyncMixin):
     """A course on Canvas and the configuration that describes it.
 
     Attributes:
@@ -327,23 +328,6 @@ class CanvasSync:
         for assignment in assignments:
             if assignment.name == name:
                 return assignment
-
-        return None
-
-    def get_quiz(self, title: str) -> Quiz | None:
-        """Find a classic Canvas quiz by title.
-
-        Args:
-            title: The title of the quiz.
-
-        Returns:
-            The first quiz with that title, or None if there is none.
-        """
-        quizzes = self.course.get_quizzes()
-
-        for quiz in quizzes:
-            if quiz.title == title:
-                return quiz
 
         return None
 
@@ -680,6 +664,38 @@ class CanvasSync:
         # Markdown text to convert to HTML with pandoc.
         jinja_text = self.render_template(source, template_vars)
 
+        return self.render_markdown_text(jinja_text, source)
+
+    def render_markdown_contents(
+        self,
+        contents: str,
+        source: TextSource,
+        template_vars: ConfigDict | None = None,
+    ) -> str:
+        """Render Markdown contents using source for relative assets.
+
+        Args:
+            contents: The Markdown, which may contain Jinja templates.
+            source: The file or string that relative assets refer to.
+            template_vars: The variables available to the template.
+
+        Returns:
+            The HTML.
+        """
+        jinja_text = self.render_template(contents, template_vars)
+
+        return self.render_markdown_text(jinja_text, source)
+
+    def render_markdown_text(self, text: str, source: TextSource) -> str:
+        """Render Markdown text that has already been templated.
+
+        Args:
+            text: The Markdown.
+            source: The file or string that relative assets refer to.
+
+        Returns:
+            The HTML.
+        """
         # Extra Pandoc arguments to use when rendering Markdown.
         extra_args: list[str] = []
 
@@ -705,7 +721,7 @@ class CanvasSync:
 
             # Render using pandoc
             html = pypandoc.convert_text(
-                jinja_text,
+                text,
                 to="html5+raw_html+smart",
                 format="md",
                 extra_args=extra_args,
@@ -1377,24 +1393,6 @@ class CanvasSync:
         course_item.edit(module_item=attrs)
 
         return True
-
-    def sync_quiz_item(self, item: ModuleItemConfig) -> Quiz:
-        """Find or create a classic Canvas quiz without modifying it.
-
-        Args:
-            item: The module item's configuration.
-
-        Returns:
-            The quiz on Canvas.
-        """
-        title = cast(str, item["quiz"])
-        quiz = self.get_quiz(title)
-
-        if quiz is not None:
-            return quiz
-
-        logger.debug("Creating classic quiz '%s'", title)
-        return self.course.create_quiz({"title": title})
 
     def sync_assignment_item(self, item: ModuleItemConfig) -> Assignment:
         """Synchronize an assignment with a module item's configuration.

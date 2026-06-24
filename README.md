@@ -60,8 +60,8 @@ Common commands:
 
 - `courses`: list courses visible to the Canvas API token, including Canvas
   course IDs and SIS IDs when available.
-- `sync`: synchronize the configured syllabus, modules, pages, files, URLs, and
-  assignment metadata.
+- `sync`: synchronize the configured syllabus, modules, pages, files, URLs,
+  assignments, and classic quizzes.
 - `sync --limit TEXT`: synchronize only modules whose names match `TEXT`.
   Repeat `--limit` to match more than one module.
 - `sync --force-sync`: synchronize module items even for modules with
@@ -84,8 +84,9 @@ Note the following:
 - Module and item order in `config.yaml` matter and are reflected in Canvas.
 - Extra Canvas module items after the configured items may be deleted.
 - Assignments referenced with `assignment:` must already exist in Canvas.
-- Classic quizzes referenced with `quiz:` are created when missing, but
-  existing quizzes are not modified.
+- Classic quizzes referenced with `quiz:` YAML spec files are created or
+  updated. Question sync is skipped for published quizzes or quizzes with
+  submissions.
 - Local files referenced with `file:`, `page:`, `description:`, or `syllabus:`
   are resolved relative to the config file directory unless `--root` is
   provided.
@@ -233,9 +234,9 @@ module items.
 - `assignment`: link an existing Canvas assignment. Optional fields include
   `description`, `description_contents`, `points_possible`, `unlock_at`,
   `due_at`, and `lock_at`.
-- `quiz`: link an existing classic Canvas quiz by title, or create an empty
-  classic quiz with that title if one does not exist. CanvasSync does not
-  update quiz settings, questions, or descriptions.
+- `quiz`: read a classic quiz YAML spec from a relative path, create or update
+  the quiz, and add it to the module. A title string is still accepted as a
+  compatibility fallback that links or creates an empty classic quiz.
 - `vars`: item-specific template variables. These are available when rendering
   that item's `page`, `page_contents`, assignment `description`, or assignment
   `description_contents`, and override top-level `vars` with the same name.
@@ -243,6 +244,59 @@ module items.
 
 Paths are resolved relative to the config file directory unless `--root` is
 provided.
+
+Classic quiz specs are YAML files. Prompts, descriptions, and feedback are
+rendered as Markdown with the same Jinja variables and Pandoc filters used for
+pages:
+
+```yaml
+title: "Exit Ticket: Lecture 01"
+quiz_type: assignment
+time_limit: 5
+allowed_attempts: 1
+hide_results: null
+show_correct_answers: false
+one_time_results: false
+published: true
+only_visible_to_overrides: true
+availability:
+  - section: "CS 360 001"
+    unlock_at: "2026-06-23 14:45"
+    due_at: "2026-06-23 14:55"
+    lock_at: "2026-06-23 14:56"
+questions:
+  - id: section_word
+    type: short_answer
+    points: 1
+    prompt: |
+      What is today's section word?
+    answers:
+      - text: "lambda"
+        correct: true
+    feedback:
+      neutral: "Recorded. Thanks."
+
+  - id: core_idea
+    type: multiple_choice
+    points: 0
+    prompt: |
+      Which statement best describes ordinary procedure application?
+    answers:
+      - text: "Evaluate the operator and operands, then apply the operator."
+        correct: true
+      - text: "Evaluate only the first subexpression."
+    feedback:
+      correct: "Right."
+      incorrect: "Ordinary procedure application evaluates the subexpressions, then applies the operator."
+```
+
+Supported quiz question types are `multiple_choice`, `true_false`,
+`short_answer`, `essay`, and `text_only`. Availability entries create
+assignment overrides for the quiz's backing assignment and may target
+`section`, `section_sis_id`, `course_section_id`, `student_ids`, or `group_id`.
+
+Set `allowed_attempts: -1` to allow unlimited attempts. When `allowed_attempts`
+is not `1`, set `scoring_policy` to `keep_highest` or `keep_latest`.
 
 ### Finding the course identifier
 
