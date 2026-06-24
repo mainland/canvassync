@@ -28,6 +28,8 @@ from canvasapi.page import Page
 from jinja2 import Environment, FileSystemLoader
 from rich import print
 
+from .quiz import QuizSyncMixin
+
 logger = logging.getLogger(__name__)
 
 type TextSource = Path | str
@@ -154,7 +156,13 @@ def flatten_items(
 
 
 ItemType = Literal[
-    "Page", "ExternalUrl", "ExternalTool", "SubHeader", "File", "Assignment"
+    "Page",
+    "ExternalUrl",
+    "ExternalTool",
+    "SubHeader",
+    "File",
+    "Assignment",
+    "Quiz",
 ]
 
 
@@ -186,6 +194,9 @@ def item_type(item: ModuleItemConfig) -> ItemType:
     if "assignment" in item:
         return "Assignment"
 
+    if "quiz" in item:
+        return "Quiz"
+
     return "SubHeader"
 
 
@@ -207,7 +218,7 @@ def get_page_source(item: ModuleItemConfig) -> TextSource:
         return cast(str, item["page_contents"])
 
 
-class CanvasSync:
+class CanvasSync(QuizSyncMixin):
     """A course on Canvas and the configuration that describes it.
 
     Attributes:
@@ -653,6 +664,38 @@ class CanvasSync:
         # Markdown text to convert to HTML with pandoc.
         jinja_text = self.render_template(source, template_vars)
 
+        return self.render_markdown_text(jinja_text, source)
+
+    def render_markdown_contents(
+        self,
+        contents: str,
+        source: TextSource,
+        template_vars: ConfigDict | None = None,
+    ) -> str:
+        """Render Markdown contents using source for relative assets.
+
+        Args:
+            contents: The Markdown, which may contain Jinja templates.
+            source: The file or string that relative assets refer to.
+            template_vars: The variables available to the template.
+
+        Returns:
+            The HTML.
+        """
+        jinja_text = self.render_template(contents, template_vars)
+
+        return self.render_markdown_text(jinja_text, source)
+
+    def render_markdown_text(self, text: str, source: TextSource) -> str:
+        """Render Markdown text that has already been templated.
+
+        Args:
+            text: The Markdown.
+            source: The file or string that relative assets refer to.
+
+        Returns:
+            The HTML.
+        """
         # Extra Pandoc arguments to use when rendering Markdown.
         extra_args: list[str] = []
 
@@ -678,7 +721,7 @@ class CanvasSync:
 
             # Render using pandoc
             html = pypandoc.convert_text(
-                jinja_text,
+                text,
                 to="html5+raw_html+smart",
                 format="md",
                 extra_args=extra_args,
@@ -1225,6 +1268,10 @@ class CanvasSync:
             assignment = self.sync_assignment_item(item)
 
             attrs["content_id"] = assignment.id
+        elif the_type == "Quiz":
+            quiz = self.sync_quiz_item(item)
+
+            attrs["content_id"] = quiz.id
         else:
             raise ValueError(f"Can't create item type {the_type:}")
 
@@ -1330,6 +1377,10 @@ class CanvasSync:
             assignment = self.sync_assignment_item(item)
 
             attrs["content_id"] = assignment.id
+        elif the_type == "Quiz":
+            quiz = self.sync_quiz_item(item)
+
+            attrs["content_id"] = quiz.id
         else:
             raise ValueError(f"Can't handle item type {the_type:}")
 
