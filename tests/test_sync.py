@@ -4,9 +4,9 @@ from typing import Any
 
 import pytest
 
+from canvassync.course import html_equiv
 from canvassync.sync import (
     flatten_items,
-    html_equiv,
     item_type,
     make_filter,
 )

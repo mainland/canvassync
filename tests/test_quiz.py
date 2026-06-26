@@ -3,33 +3,36 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from canvassync.quiz import QuizSyncMixin, format_canvas_datetime
+from canvassync import quiz as quiz_sync
+from canvassync.util import format_canvas_datetime
+
+if TYPE_CHECKING:
+    from canvassync.sync import CanvasSync
 
 
-class FakeQuizSync(QuizSyncMixin):
+class FakeQuizSync:
     root: Path
     course_sections: list[Any]
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.config: dict[str, Any] = {}
+        self.course = SimpleNamespace(id=1)
         self.course_sections = [
             SimpleNamespace(id=10, sis_section_id="CS-001"),
         ]
 
-    def render_markdown_contents(
-        self,
-        contents: str,
-        source: Path | str,
-        template_vars: dict[str, Any] | None = None,
-    ) -> str:
-        if template_vars is None:
-            template_vars = {}
+    def get_page_by_title(self, title: str) -> None:
+        return None
 
-        return contents.format(**template_vars)
+    def upload_file(
+        self, filepath: Path, check_contents: bool = False
+    ) -> tuple[bool, Any]:
+        return False, SimpleNamespace(id=1)
 
     def resolve_section_id(self, section_name: str) -> int:
         if section_name == "Lecture":
@@ -44,6 +47,65 @@ class FakeQuizSync(QuizSyncMixin):
             return f"Section {override['course_section_id']}"
 
         return "Override"
+
+
+def fake_render_markdown_contents(
+    sync_obj: Any,
+    contents: str,
+    source: Path | str,
+    template_vars: dict[str, Any] | None = None,
+) -> str:
+    if template_vars is None:
+        template_vars = {}
+
+    rendered = contents
+    for key, value in template_vars.items():
+        rendered = rendered.replace(f"{{{{ {key} }}}}", str(value))
+
+    return rendered
+
+
+def fake_render_template(
+    sync_obj: Any,
+    source: Path | str,
+    template_vars: dict[str, Any] | None = None,
+) -> str:
+    if template_vars is None:
+        template_vars = {}
+
+    rendered = str(source)
+    for key, value in template_vars.items():
+        rendered = rendered.replace(f"{{{{ {key} }}}}", str(value))
+
+    return rendered
+
+
+def fake_render_markdown_html(
+    sync_obj: Any,
+    contents: str,
+    source: Path | str,
+    template_vars: dict[str, Any] | None = None,
+) -> str:
+    rendered = fake_render_markdown_contents(
+        sync_obj,
+        contents,
+        source,
+        template_vars,
+    )
+
+    return f"<p>{rendered}</p>"
+
+
+def fake_sync(root: Path) -> CanvasSync:
+    """Make a stand-in for the course that the quiz helpers read.
+
+    Args:
+        root: The course root directory.
+
+    Returns:
+        A fake that provides what the quiz helpers use, typed as the course.
+    """
+    return cast("CanvasSync", FakeQuizSync(root))
 
 
 def test_format_canvas_datetime_returns_iso_datetime() -> None:
@@ -62,9 +124,13 @@ def test_format_canvas_datetime_returns_iso_datetime() -> None:
 def test_load_quiz_config_defaults_title(tmp_path: Path) -> None:
     source = tmp_path / "quiz.yaml"
     source.write_text("quiz_type: assignment\n", encoding="utf8")
-    sync = FakeQuizSync(tmp_path)
+    sync = fake_sync(tmp_path)
 
-    config = sync.load_quiz_config({"title": "Exit Ticket"}, source)
+    config = quiz_sync.load_quiz_config(
+        sync,
+        {"title": "Exit Ticket"},
+        source,
+    )
 
     assert config == {
         "title": "Exit Ticket",
@@ -73,22 +139,29 @@ def test_load_quiz_config_defaults_title(tmp_path: Path) -> None:
 
 
 def test_quiz_source_path_rejects_missing_spec(tmp_path: Path) -> None:
-    sync = FakeQuizSync(tmp_path)
+    sync = fake_sync(tmp_path)
 
     with pytest.raises(FileNotFoundError):
-        sync.quiz_source_path({"quiz": "missing.yaml"})
+        quiz_sync.quiz_source_path(sync, {"quiz": "missing.yaml"})
 
 
 def test_quiz_attrs_renders_description_and_defaults_published(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    sync = FakeQuizSync(tmp_path)
+    monkeypatch.setattr(
+        quiz_sync,
+        "render_markdown_contents",
+        fake_render_markdown_contents,
+    )
+    sync = fake_sync(tmp_path)
 
-    attrs = sync.quiz_attrs(
+    attrs = quiz_sync.quiz_attrs(
+        sync,
         {"title": "Fallback", "vars": {"topic": "scope"}},
         {
             "title": "Quiz",
-            "description": "About {topic}",
+            "description": "About {{ topic }}",
             "due_at": datetime.datetime(2026, 6, 23, 14, 45),
         },
         Path("quiz.yaml"),
@@ -101,21 +174,33 @@ def test_quiz_attrs_renders_description_and_defaults_published(
 
 
 def test_quiz_question_payload_normalizes_answers_and_feedback(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    sync = FakeQuizSync(tmp_path)
+    monkeypatch.setattr(
+        quiz_sync,
+        "render_markdown_contents",
+        fake_render_markdown_html,
+    )
+    monkeypatch.setattr(
+        quiz_sync,
+        "render_template",
+        fake_render_template,
+    )
+    sync = fake_sync(tmp_path)
 
-    payload = sync.quiz_question_payload(
+    payload = quiz_sync.quiz_question_payload(
+        sync,
         {
             "id": "core",
             "type": "multiple_choice",
             "points": 2,
-            "prompt": "Choose {thing}",
+            "prompt": "Choose {{ thing }}",
             "answers": [
-                {"text": "A", "correct": True, "feedback": "Good"},
+                {"text": "A", "correct": True, "feedback": "Good {{ thing }}"},
                 {"text": "B"},
             ],
-            "feedback": {"incorrect": "Try again"},
+            "feedback": {"incorrect": "Try {{ thing }} again"},
         },
         1,
         {"title": "Quiz"},
@@ -125,16 +210,16 @@ def test_quiz_question_payload_normalizes_answers_and_feedback(
 
     assert payload == {
         "question_name": "core",
-        "question_text": "Choose one",
+        "question_text": "<p>Choose one</p>",
         "question_type": "multiple_choice_question",
         "position": 1,
         "points_possible": 2,
-        "incorrect_comments": "Try again",
+        "incorrect_comments": "Try one again",
         "answers": [
             {
                 "answer_text": "A",
                 "answer_weight": 100,
-                "answer_comments": "Good",
+                "answer_comments": "<p>Good one</p>",
             },
             {"answer_text": "B", "answer_weight": 0},
         ],
@@ -144,9 +229,10 @@ def test_quiz_question_payload_normalizes_answers_and_feedback(
 def test_quiz_question_answers_expands_true_false(
     tmp_path: Path,
 ) -> None:
-    sync = FakeQuizSync(tmp_path)
+    sync = fake_sync(tmp_path)
 
-    answers = sync.quiz_question_answers(
+    answers = quiz_sync.quiz_question_answers(
+        sync,
         {"answer": False},
         "true_false_question",
         Path("quiz.yaml"),
@@ -161,13 +247,14 @@ def test_quiz_question_answers_expands_true_false(
 def test_normalize_quiz_availability_override_resolves_section(
     tmp_path: Path,
 ) -> None:
-    sync = FakeQuizSync(tmp_path)
+    sync = fake_sync(tmp_path)
 
-    override = sync.normalize_quiz_availability_override(
+    override = quiz_sync.normalize_quiz_availability_override(
+        sync,
         {
             "section_sis_id": "CS-001",
             "due_at": datetime.datetime(2026, 6, 23, 14, 45),
-        }
+        },
     )
 
     assert override["course_section_id"] == 10
@@ -176,9 +263,12 @@ def test_normalize_quiz_availability_override_resolves_section(
 
 
 def test_assignment_override_key_sorts_student_ids(tmp_path: Path) -> None:
-    sync = FakeQuizSync(tmp_path)
+    sync = fake_sync(tmp_path)
 
-    assert sync.assignment_override_key({"student_ids": [3, 1, 2]}) == (
+    assert quiz_sync.assignment_override_key(
+        sync,
+        {"student_ids": [3, 1, 2]},
+    ) == (
         "students",
         ("1", "2", "3"),
     )

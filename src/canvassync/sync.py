@@ -1,94 +1,35 @@
-"""Synchronize a Canvas course with its description in a configuration file."""
+"""Synchronize configured course content with Canvas."""
 
-import datetime
-import importlib.resources
 import logging
 import re
 import sys
 from collections.abc import Callable
-from contextlib import ExitStack
-from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import css_inline
 import dateutil.parser
-import pypandoc
-import tzlocal
-import yaml
-from bs4 import BeautifulSoup
-from canvasapi import Canvas
-from canvasapi import __version__ as canvasapi_version
 from canvasapi.assignment import Assignment
 from canvasapi.course import Course
-from canvasapi.file import File
-from canvasapi.folder import Folder
 from canvasapi.module import Module, ModuleItem
-from canvasapi.page import Page
-from jinja2 import Environment, FileSystemLoader
 from rich import print
 
-from .quiz import QuizSyncMixin
+from .course import (
+    CanvasCourse,
+    ConfigDict,
+    ModuleAssignmentOverrideConfig,
+    html_equiv,
+)
+from .markdown import (
+    TextSource,
+    render_markdown,
+)
+from .quiz import sync_quiz_item
+from .util import parse_datetime
 
 logger = logging.getLogger(__name__)
 
-type TextSource = Path | str
-"""A text source. Either a path to a file or a raw string."""
-
-type ConfigDict = dict[str, Any]
-"""A course configuration dictionary."""
-
 type ModuleItemConfig = dict[str, Any]
-"""The configuration of one module item."""
-
-type ModuleAssignmentOverrideConfig = dict[str, Any]
-"""The configuration of one module assignment override."""
-
-
-def normalize_html(html: str) -> str:
-    """Normalize HTML so that equivalent documents compare equal.
-
-    Args:
-        html: The HTML text to normalize.
-
-    Returns:
-        The HTML, parsed and pretty-printed.
-    """
-    soup = BeautifulSoup(html, "lxml")
-
-    return soup.prettify()
-
-
-def html_equiv(a: str, b: str) -> bool:
-    """Test whether two HTML texts are equivalent after normalization.
-
-    Args:
-        a: The first HTML text.
-        b: The second HTML text.
-
-    Returns:
-        True if both texts have the same normalized form.
-    """
-    return normalize_html(a) == normalize_html(b)
-
-
-def parse_datetime(date: str) -> datetime.datetime:
-    """Parse a date and time in the local time zone.
-
-    Fields that the text omits come from midnight today in the local time zone.
-
-    Args:
-        date: The text to parse.
-
-    Returns:
-        The parsed date and time.
-    """
-    default_date = datetime.datetime.combine(
-        datetime.datetime.now(),
-        datetime.time(0, tzinfo=tzlocal.get_localzone()),
-    )
-
-    return dateutil.parser.parse(date, default=default_date)
+"""A module item configuration dictionary."""
 
 
 def make_filter(
@@ -164,6 +105,7 @@ ItemType = Literal[
     "Assignment",
     "Quiz",
 ]
+"""Canvas module item type."""
 
 
 def item_type(item: ModuleItemConfig) -> ItemType:
@@ -218,555 +160,8 @@ def get_page_source(item: ModuleItemConfig) -> TextSource:
         return cast(str, item["page_contents"])
 
 
-class CanvasSync(QuizSyncMixin):
-    """A course on Canvas and the configuration that describes it.
-
-    Attributes:
-        config: The course configuration.
-        root: The directory that relative paths in the configuration refer to.
-    """
-
-    config: ConfigDict
-    root: Path
-
-    _folders: list[Folder] | None = None
-    """Cached folders"""
-
-    def __init__(
-        self,
-        config_path: Path,
-        root: Path | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        """Read a course configuration.
-
-        Args:
-            config_path: The path to the YAML configuration file.
-            root: The directory that relative paths in the configuration refer
-                to. Defaults to the directory of the configuration file.
-            api_key: The Canvas API key. Defaults to the key in the
-                configuration file.
-        """
-        with config_path.open("r", encoding="utf8") as f:
-            self.config = yaml.safe_load(f)
-
-        self._api_key = api_key
-
-        if root is None:
-            self.root = config_path.parent
-        else:
-            self.root = root
-
-    @property
-    def api_url(self) -> str:
-        """The Canvas API URL."""
-        return cast(str, self.config["api_url"])
-
-    @property
-    def api_key(self) -> str:
-        """The Canvas API key."""
-        if self._api_key is not None:
-            return self._api_key
-
-        return cast(str, self.config["api_key"])
-
-    @property
-    def course_sis(self) -> str | None:
-        """The SIS identifier of the course, if it has one."""
-        return cast(str | None, self.config.get("course_sis"))
-
-    @property
-    def course_id(self) -> int | str | None:
-        """The Canvas identifier of the course, if there is one."""
-        return cast(int | str | None, self.config.get("course_id"))
-
-    @cached_property
-    def canvas(self) -> Canvas:
-        """The Canvas API object.
-
-        Returns:
-            The API object for the configured URL and key.
-        """
-        return Canvas(self.api_url, self.api_key)
-
-    @cached_property
-    def course(self) -> Course:
-        """The Canvas course, with its syllabus.
-
-        Returns:
-            The course that the configuration names.
-
-        Raises:
-            ValueError: If the configuration has neither a course SIS
-                identifier nor a course identifier.
-        """
-        kwargs = {"include[]": "syllabus_body"}
-
-        if self.course_id is not None:
-            return self.canvas.get_course(self.course_id, **kwargs)
-
-        if self.course_sis is None:
-            raise ValueError(
-                "config must define either course_sis or course_id"
-            )
-
-        return self.canvas.get_course(
-            self.course_sis, use_sis_id=True, **kwargs
-        )
-
-    def get_assignment(self, name: str) -> Assignment | None:
-        """Find an assignment by name.
-
-        Args:
-            name: The name of the assignment.
-
-        Returns:
-            The first assignment with that name, or None if there is none.
-        """
-        assignments = self.course.get_assignments()
-
-        for assignment in assignments:
-            if assignment.name == name:
-                return assignment
-
-        return None
-
-    @cached_property
-    def course_sections(self) -> list[Any]:
-        """The sections of the Canvas course.
-
-        Returns:
-            The course sections, fetched once.
-        """
-        return list(self.course.get_sections())
-
-    def resolve_section_id(self, name: str) -> int:
-        """Resolve a Canvas course section name to its ID.
-
-        Args:
-            name: The name of the section.
-
-        Returns:
-            The identifier of the section with that name.
-
-        Raises:
-            ValueError: If no section, or more than one, has that name.
-        """
-        matches = [
-            section for section in self.course_sections if section.name == name
-        ]
-
-        if len(matches) == 1:
-            return cast(int, matches[0].id)
-
-        if len(matches) == 0:
-            raise ValueError(f"Cannot find Canvas section '{name}'")
-
-        raise ValueError(f"Multiple Canvas sections are named '{name}'")
-
-    def section_name(self, section_id: int | str) -> str | None:
-        """Find the name of a Canvas course section.
-
-        Args:
-            section_id: The identifier of the section.
-
-        Returns:
-            The name of the section, or None if there is no such section.
-        """
-        for section in self.course_sections:
-            if str(section.id) == str(section_id):
-                return cast(str, section.name)
-
-        return None
-
-    def get_folder(self, folderpath: str) -> Folder | None:
-        """Find a folder by name.
-
-        Args:
-            folderpath: The name of the folder.
-
-        Returns:
-            The first folder with that name, or None if there is none.
-        """
-        if self._folders is None:
-            self._folders = list(self.course.get_folders())
-
-        for folder in self._folders:
-            if re.sub(r"^course files/", "", folder.full_name) == folderpath:
-                return folder
-
-        return None
-
-    def get_file(
-        self, filename: str, parent_folder_path: str | None = None
-    ) -> File | None:
-        """Find a file by name.
-
-        Args:
-            filename: The name of the file.
-            parent_folder_path: The name of the folder that must hold the file.
-                Defaults to any folder.
-
-        Returns:
-            The first matching file, or None if there is none or the folder
-            does not exist.
-        """
-        folder: Folder | None = None
-
-        if parent_folder_path is not None:
-            folder = self.get_folder(parent_folder_path)
-            if folder is None:
-                return None
-
-        if folder is None:
-            files = self.course.get_files()
-        else:
-            files = folder.get_files()
-
-        for file in files:
-            if file.filename == filename:
-                # If folder was specified, make sure file is in folder
-                if folder is not None:
-                    if file.folder_id == folder.id:
-                        return file
-                else:
-                    return file
-
-        return None
-
-    def upload_file(
-        self, filepath: Path, check_contents: bool = False
-    ) -> tuple[bool, File]:
-        """Upload a file.
-
-        If the file already exists on Canvas and does not need to be updated,
-        return the existing File object.
-
-        Args:
-            filepath: The path to the file.
-            check_contents: Compare the contents of the file with the file on
-                Canvas, instead of comparing modification times.
-
-        Returns:
-            A flag that is true if the file was uploaded, and the File object.
-
-        Raises:
-            FileNotFoundError: If the file does not exist.
-            ValueError: If the upload fails.
-        """
-        # Bail if the file doesn't exist
-        if not filepath.exists():
-            raise FileNotFoundError(f"File '{filepath:}' does not exist")
-
-        # Determine file's parent folder
-        parent_folder_path: str = str(filepath.relative_to(self.root).parent)
-
-        # See if a file by this name exists
-        file: File | None = self.get_file(
-            filepath.name, parent_folder_path=parent_folder_path
-        )
-
-        # If so, check if file has been modified
-        if file is not None:
-            if check_contents:
-                logger.debug("Getting file contents")
-                old_contents = file.get_contents(binary=True)
-
-                with filepath.open("rb") as f:
-                    new_contents = f.read()
-
-                # Contents differ. Delete the old file and force an upload.
-                if new_contents != old_contents:
-                    logger.debug("File contents differ")
-                    file = None
-                else:
-                    logger.debug("File contents identical")
-            else:
-                modified = datetime.datetime.fromtimestamp(
-                    filepath.stat().st_mtime, tz=datetime.UTC
-                )
-
-                if modified > file.modified_at_date:
-                    logger.debug("File modified")
-                    file = None
-
-        if file is not None:
-            return False, file
-
-        if file is None:
-            logger.debug("Uploading '%s'", str(filepath))
-            success, response = self.course.upload(
-                filepath, parent_folder_path=parent_folder_path
-            )
-            if success:
-                # If we created a new folder, invalidate folder cache
-                if (
-                    self._folders is not None
-                    and self.get_folder(parent_folder_path) is None
-                ):
-                    self._folders = None
-
-                return True, self.canvas.get_file(response["id"])
-
-            raise ValueError(f"Could not upload {filepath:}")
-
-    def sync_file_visibility(self, file: File, item: ModuleItemConfig) -> None:
-        """Synchronize the visibility of a Canvas file.
-
-        Args:
-            file: The file on Canvas.
-            item: The module item's configuration, whose published state and
-                availability dates the file takes.
-        """
-        published = item.get("published", False)
-        attrs: dict[str, Any] = {"hidden": not published}
-
-        for date_attr in ["unlock_at", "lock_at"]:
-            if date_attr in item:
-                attrs[date_attr] = parse_datetime(item[date_attr]).isoformat()
-
-        if "locked" in item:
-            attrs["locked"] = item["locked"]
-        elif published:
-            # unlock_at/lock_at carry scheduled availability. The locked flag
-            # is Canvas's separate manual lock.
-            attrs["locked"] = False
-
-        file.update(**attrs)
-
-    def get_page(self, id_or_url: str) -> Page:
-        """Get a page.
-
-        Args:
-            id_or_url: The identifier or URL slug of the page.
-
-        Returns:
-            The page.
-        """
-        return self.course.get_page(id_or_url)
-
-    def get_page_by_title(self, title: str) -> Page | None:
-        """Find a page by title.
-
-        Args:
-            title: The search term for the title of the page.
-
-        Returns:
-            The page, or None if no page matches.
-
-        Raises:
-            ValueError: If more than one page matches.
-        """
-        pages = list(self.course.get_pages(search_term=title))
-        if len(pages) == 0:
-            return None
-        elif len(pages) == 1:
-            return self.get_page(pages[0].page_id)
-        else:
-            raise ValueError(f"Multiple pages match '{title:}'")
-
-    def update_page_by_title(self, title: str, html: str) -> Page:
-        """Create a page, or update it if its body differs.
-
-        Args:
-            title: The title of the page.
-            html: The new body of the page.
-
-        Returns:
-            The page.
-        """
-        page = self.get_page_by_title(title)
-        if page is None:
-            logger.debug("Creating page '%s'", title)
-            return self.course.create_page(
-                wiki_page={"title": title, "body": html}
-            )
-
-        if page.body is None or not html_equiv(html, page.body):
-            logger.debug("Updating page '%s'", title)
-            page.edit(wiki_page={"body": html})
-
-        return page
-
-    def render_template(
-        self, source: TextSource, template_vars: ConfigDict | None = None
-    ) -> str:
-        """Render a template using Jinja.
-
-        Args:
-            source: The template text, or the path to a template file relative
-                to the root.
-            template_vars: Variables to add to those in the configuration.
-
-        Returns:
-            The rendered text.
-        """
-        if isinstance(source, Path):
-            with open(self.root / source, encoding="utf8") as f:
-                text = f.read()
-        else:
-            text = source
-
-        loader = FileSystemLoader(self.root)
-        # Avoid treating Pandoc Markdown identifiers like {#section} as Jinja
-        # comments, while preserving block tags such as {% include %}.
-        env = Environment(
-            loader=loader,
-            comment_start_string="{##",
-            comment_end_string="##}",
-        )
-
-        # Add filters
-        env.filters["canvas_link"] = self.canvas_link
-
-        # Add template variables
-        env.globals.update(self.config.get("vars", {}))
-        if template_vars is not None:
-            env.globals.update(template_vars)
-
-        # Create and render template
-        template = env.from_string(text)
-
-        return template.render(site=self.config.get("data", None))
-
-    def canvas_link(self, value: str) -> str:
-        """Find the URL of a page, for use as a template filter.
-
-        Args:
-            value: The title of the page.
-
-        Returns:
-            The URL of the page, or an empty string if there is no such page.
-        """
-        page = self.get_page_by_title(value)
-        if page is None:
-            return ""
-
-        return cast(str, page.html_url)
-
-    def render_markdown(
-        self, source: TextSource, template_vars: ConfigDict | None = None
-    ) -> str:
-        """Render Markdown to HTML using Jinja and pandoc.
-
-        The images that the Markdown refers to are uploaded to Canvas, and the
-        HTML refers to the uploaded files.
-
-        Args:
-            source: The Markdown text, or the path to a Markdown file. Images
-                require a path.
-            template_vars: Variables for the Jinja template.
-
-        Returns:
-            The HTML.
-        """
-        # First render Jinja templates in the Markdown source to get the final
-        # Markdown text to convert to HTML with pandoc.
-        jinja_text = self.render_template(source, template_vars)
-
-        return self.render_markdown_text(jinja_text, source)
-
-    def render_markdown_contents(
-        self,
-        contents: str,
-        source: TextSource,
-        template_vars: ConfigDict | None = None,
-    ) -> str:
-        """Render Markdown contents using source for relative assets.
-
-        Args:
-            contents: The Markdown, which may contain Jinja templates.
-            source: The file or string that relative assets refer to.
-            template_vars: The variables available to the template.
-
-        Returns:
-            The HTML.
-        """
-        jinja_text = self.render_template(contents, template_vars)
-
-        return self.render_markdown_text(jinja_text, source)
-
-    def render_markdown_text(self, text: str, source: TextSource) -> str:
-        """Render Markdown text that has already been templated.
-
-        Args:
-            text: The Markdown.
-            source: The file or string that relative assets refer to.
-
-        Returns:
-            The HTML.
-        """
-        # Extra Pandoc arguments to use when rendering Markdown.
-        extra_args: list[str] = []
-
-        # Use MathJax to render math.
-        extra_args = ["--mathjax"]
-
-        # Pass metadata from config
-        for key, value in self.config.get("pandoc_metadata", {}).items():
-            extra_args += ["--metadata", f"{key}={value}"]
-
-        # Collect bundled Lua filters
-        filter_dir = importlib.resources.files("canvassync").joinpath(
-            "filters"
-        )
-
-        with ExitStack() as stack:
-            for item in sorted(filter_dir.iterdir(), key=lambda f: f.name):
-                if item.name.endswith(".lua"):
-                    path = stack.enter_context(
-                        importlib.resources.as_file(item)
-                    )
-                    extra_args += ["--lua-filter", str(path)]
-
-            # Render using pandoc
-            html = pypandoc.convert_text(
-                text,
-                to="html5+raw_html+smart",
-                format="md",
-                extra_args=extra_args,
-            )
-
-        return self.postprocess_html(html, source)
-
-    def postprocess_html(self, html: str, source: TextSource) -> str:
-        """Postprocess rendered HTML for Canvas.
-
-        Args:
-            html: The rendered HTML.
-            source: The path or text that `html` was rendered from. Images and
-                a co-located CSS file are found relative to a path.
-
-        Returns:
-            The HTML with its CSS inlined and its images uploaded to Canvas.
-        """
-        # Attach co-located CSS file if it exists.
-        if isinstance(source, Path):
-            css_path = self.root / source.with_suffix(".css")
-            if css_path.exists():
-                css = css_path.read_text(encoding="utf8")
-                html = f"<style>\n{css}\n</style>\n{html}"
-
-        # Inline co-located CSS file onto elements since Canvas strips <style>
-        # blocks.
-        html = css_inline.inline(html)
-
-        # Upload all images
-        soup = BeautifulSoup(html, "lxml")
-
-        for img in soup.find_all("img"):
-            # Upload image file
-            assert isinstance(source, Path)
-
-            img_src = cast(str, img["src"])
-            _, file = self.upload_file(self.root / source.parent / img_src)
-
-            # Replace image source with uploaded image
-            file_url = f"/courses/{self.course.id:}/files/{file.id:}/preview"
-
-            img["src"] = file_url
-
-        return soup.prettify()
+class CanvasSync(CanvasCourse):
+    """A course on Canvas and the configuration that describes it."""
 
     def sync(
         self,
@@ -789,7 +184,9 @@ class CanvasSync(QuizSyncMixin):
 
         course_modules = self.course.get_modules()
 
-        for idx, module in enumerate(self.config["modules"]):
+        for idx, module in enumerate(
+            cast(list[ModuleItemConfig], self.config["modules"])
+        ):
             if len(list(course_modules)) > idx:
                 course_module = course_modules[idx]
             else:
@@ -814,63 +211,13 @@ class CanvasSync(QuizSyncMixin):
         if "syllabus" in self.config:
             logger.debug("Rendering syllabus")
 
-            html = self.render_markdown(Path(self.config["syllabus"]))
+            html = render_markdown(self, Path(self.config["syllabus"]))
 
             if course.syllabus_body is None or not html_equiv(
                 course.syllabus_body, html
             ):
                 logger.debug("Updating course syllabus")
                 course.update(course={"syllabus_body": html})
-
-    def get_module_assignment_overrides(
-        self, course_module: Module
-    ) -> list[ModuleAssignmentOverrideConfig]:
-        """Get the assignment overrides of a Canvas module.
-
-        Args:
-            course_module: The module on Canvas.
-
-        Returns:
-            The overrides that Canvas reports.
-        """
-        response = course_module._requester.request(
-            "GET",
-            "courses/"
-            f"{course_module.course_id}/modules/"
-            f"{course_module.id}/assignment_overrides",
-            per_page=100,
-        )
-
-        return cast(list[ModuleAssignmentOverrideConfig], response.json())
-
-    def update_module_assignment_overrides(
-        self,
-        course_module: Module,
-        overrides: list[ModuleAssignmentOverrideConfig],
-    ) -> None:
-        """Replace the assignment overrides of a Canvas module.
-
-        Args:
-            course_module: The module on Canvas.
-            overrides: The overrides that the module should have.
-        """
-        requester = course_module._requester
-        url = (
-            f"{requester.base_url}courses/{course_module.course_id}/"
-            f"modules/{course_module.id}/assignment_overrides"
-        )
-        headers = {
-            "Authorization": f"Bearer {requester.access_token}",
-            "Content-Type": "application/json",
-            "User-Agent": f"python-canvasapi/{canvasapi_version}",
-        }
-
-        response = requester._session.put(
-            url,
-            headers=headers,
-            json={"overrides": overrides},
-        )
-        response.raise_for_status()
 
     def normalize_module_assignment_override(
         self, override: ModuleAssignmentOverrideConfig
@@ -1129,7 +476,7 @@ class CanvasSync(QuizSyncMixin):
             status_callback(module["name"], None)
 
         logger.debug("Synchronizing module '%s'", module["name"])
-        module_attrs: dict[str, Any] = {"name": module["name"]}
+        module_attrs = {"name": module["name"]}
         if force_sync or module.get("sync", True):
             module_attrs["published"] = module.get("published", False)
         course_module.edit(module=module_attrs)
@@ -1158,7 +505,9 @@ class CanvasSync(QuizSyncMixin):
         course_module_items = list(course_module.get_module_items())
 
         # Flatten module items
-        module_items = flatten_items(module.get("items", []))
+        module_items = flatten_items(
+            cast(list[ModuleItemConfig], module.get("items", []))
+        )
 
         # Sync module items
         for idx, item in enumerate(module_items):
@@ -1239,8 +588,8 @@ class CanvasSync(QuizSyncMixin):
         }
 
         if the_type == "Page":
-            html = self.render_markdown(
-                get_page_source(item), template_vars=item.get("vars")
+            html = render_markdown(
+                self, get_page_source(item), template_vars=item.get("vars")
             )
 
             page = self.update_page_by_title(title, html)
@@ -1269,7 +618,7 @@ class CanvasSync(QuizSyncMixin):
 
             attrs["content_id"] = assignment.id
         elif the_type == "Quiz":
-            quiz = self.sync_quiz_item(item)
+            quiz = sync_quiz_item(self, item)
 
             attrs["content_id"] = quiz.id
         else:
@@ -1332,8 +681,8 @@ class CanvasSync(QuizSyncMixin):
         }
 
         if the_type == "Page":
-            html = self.render_markdown(
-                get_page_source(item), template_vars=item.get("vars")
+            html = render_markdown(
+                self, get_page_source(item), template_vars=item.get("vars")
             )
             page = self.update_page_by_title(item["title"], html)
 
@@ -1378,7 +727,7 @@ class CanvasSync(QuizSyncMixin):
 
             attrs["content_id"] = assignment.id
         elif the_type == "Quiz":
-            quiz = self.sync_quiz_item(item)
+            quiz = sync_quiz_item(self, item)
 
             attrs["content_id"] = quiz.id
         else:
@@ -1416,11 +765,12 @@ class CanvasSync(QuizSyncMixin):
             sys.exit(1)
 
         if "description" in item:
-            html = self.render_markdown(
-                Path(item["description"]), template_vars=item.get("vars")
+            html = render_markdown(
+                self, Path(item["description"]), template_vars=item.get("vars")
             )
         elif "description_contents" in item:
-            html = self.render_markdown(
+            html = render_markdown(
+                self,
                 cast(str, item["description_contents"]),
                 template_vars=item.get("vars"),
             )

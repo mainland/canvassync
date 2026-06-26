@@ -291,11 +291,7 @@ class SyncCommand(Command):
         Args:
             args: The parsed arguments.
         """
-        # CanvasSync is not yet a CanvasCourse but has what rendering uses.
-        rendered = render_markdown(
-            self.sync_obj,  # type: ignore[arg-type]
-            args.path,
-        )
+        rendered = render_markdown(self.sync_obj, args.path)
 
         if args.output:
             with args.output.open("w", encoding="utf8") as f:
