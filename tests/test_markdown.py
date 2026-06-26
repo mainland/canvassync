@@ -12,6 +12,7 @@ from canvassync.markdown import (
     postprocess_html,
     rewrite_image_sources,
     rewrite_math_span_delimiters,
+    serialize_html_fragment,
 )
 
 
@@ -61,6 +62,21 @@ def test_rewrite_image_sources_uploads_relative_images(
     img = soup.find("img")
     assert img is not None
     assert img["src"] == "/courses/10/files/20/preview"
+
+
+def test_serialize_html_fragment_keeps_inline_content_compact() -> None:
+    soup = BeautifulSoup(
+        "<h2>Problem: <code>(pow f n)</code></h2>"
+        "<p>Use <strong>pure</strong> functions and "
+        '<span class="math inline">\\(f^n\\)</span>.</p>',
+        "lxml",
+    )
+
+    assert serialize_html_fragment(soup) == (
+        "<h2>Problem: <code>(pow f n)</code></h2>"
+        "<p>Use <strong>pure</strong> functions and "
+        '<span class="math inline">\\(f^n\\)</span>.</p>'
+    )
 
 
 def test_postprocess_html_rewrites_math_spans(tmp_path: Path) -> None:

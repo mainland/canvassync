@@ -248,6 +248,20 @@ def rewrite_image_sources(
         img["src"] = file_url
 
 
+def serialize_html_fragment(soup: BeautifulSoup) -> str:
+    """Serialize parsed HTML without pretty-printing inline content.
+
+    Args:
+        soup: Parsed HTML document or fragment.
+
+    Returns:
+        Compact HTML fragment without parser-added document wrappers.
+    """
+    root = soup.body if soup.body is not None else soup
+
+    return "".join(str(child) for child in root.children)
+
+
 def postprocess_html(
     canvas_course: CanvasCourse,
     html: str,
@@ -270,4 +284,4 @@ def postprocess_html(
     rewrite_math_span_delimiters(soup)
     rewrite_image_sources(canvas_course, soup, source)
 
-    return soup.prettify()
+    return serialize_html_fragment(soup)
