@@ -164,6 +164,104 @@ def render_markdown_text(
     return postprocess_html(canvas_course, html, source)
 
 
+def add_source_css(
+    canvas_course: CanvasCourse,
+    html: str,
+    source: TextSource,
+) -> str:
+    """Add source-specific CSS before CSS inlining.
+
+    Args:
+        canvas_course: Connected Canvas course wrapper.
+        html: Rendered HTML.
+        source: Path or text source used for relative assets.
+
+    Returns:
+        HTML with adjacent source CSS prepended in a ``style`` element when a
+        matching CSS file exists.
+    """
+    if not isinstance(source, Path):
+        return html
+
+    css_path = canvas_course.root / source.with_suffix(".css")
+    if not css_path.exists():
+        return html
+
+    css = css_path.read_text(encoding="utf8")
+    return f"<style>\n{css}\n</style>\n{html}"
+
+
+def rewrite_math_span_delimiters(soup: BeautifulSoup) -> None:
+    r"""Rewrite Pandoc MathJax delimiters inside math spans for Canvas.
+
+    Pandoc's ``--mathjax`` output wraps display math in ``span.math`` elements
+    containing ``\[...\]``. Canvas accepts the spans but expects dollar
+    delimiters for display math in the text. Inline ``\(...\)`` delimiters
+    already work and are left unchanged.
+
+    Args:
+        soup: Parsed HTML document to update in place.
+    """
+    for span in soup.find_all("span"):
+        raw_classes = span.get("class")
+        classes: list[str] = (
+            list(raw_classes)
+            if isinstance(raw_classes, list)
+            else str(raw_classes or "").split()
+        )
+
+        if "math" not in classes or "display" not in classes:
+            continue
+
+        math_text = span.get_text().strip()
+        if math_text.startswith(r"\[") and math_text.endswith(r"\]"):
+            math_text = math_text[2:-2]
+
+        span.clear()
+        span.append(f"$${math_text}$$")
+
+
+def rewrite_image_sources(
+    canvas_course: CanvasCourse,
+    soup: BeautifulSoup,
+    source: TextSource,
+) -> None:
+    """Upload local images and rewrite their sources for Canvas.
+
+    Args:
+        canvas_course: Connected Canvas course wrapper.
+        soup: Parsed HTML document to update in place.
+        source: Path or text source used for relative assets.
+    """
+    if not isinstance(source, Path):
+        return
+
+    for img in soup.find_all("img"):
+        img_src = cast(str, img["src"])
+        _, file = canvas_course.upload_file(
+            canvas_course.root / source.parent / img_src
+        )
+        file_url = (
+            f"/courses/{canvas_course.course.id:}/files/{file.id:}/preview"
+        )
+
+        img["src"] = file_url
+
+
+def serialize_html_fragment(soup: BeautifulSoup) -> str:
+    """Serialize parsed HTML without pretty-printing inline content.
+
+    Args:
+        soup: Parsed HTML document or fragment.
+
+    Returns:
+        Compact HTML fragment without parser-added document wrappers.
+    """
+    root = soup.body if soup.body is not None else soup
+
+    return "".join(str(child) for child in root.children)
+
+
 def postprocess_html(
     canvas_course: CanvasCourse,
     html: str,
@@ -179,26 +277,11 @@ def postprocess_html(
     Returns:
         Canvas-ready HTML after CSS inlining and image URL rewriting.
     """
-    if isinstance(source, Path):
-        css_path = canvas_course.root / source.with_suffix(".css")
-        if css_path.exists():
-            css = css_path.read_text(encoding="utf8")
-            html = f"<style>\n{css}\n</style>\n{html}"
-
+    html = add_source_css(canvas_course, html, source)
     html = css_inline.inline(html)
+
     soup = BeautifulSoup(html, "lxml")
+    rewrite_math_span_delimiters(soup)
+    rewrite_image_sources(canvas_course, soup, source)
 
-    for img in soup.find_all("img"):
-        assert isinstance(source, Path)
-
-        img_src = cast(str, img["src"])
-        _, file = canvas_course.upload_file(
-            canvas_course.root / source.parent / img_src
-        )
-        file_url = (
-            f"/courses/{canvas_course.course.id:}/files/{file.id:}/preview"
-        )
-
-        img["src"] = file_url
-
-    return soup.prettify()
+    return serialize_html_fragment(soup)
