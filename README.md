@@ -245,9 +245,10 @@ module items.
 Paths are resolved relative to the config file directory unless `--root` is
 provided.
 
-Classic quiz specs are YAML files. Prompts, descriptions, and feedback are
-rendered as Markdown with the same Jinja variables and Pandoc filters used for
-pages:
+Classic quiz specs are YAML files. Prompts, descriptions, neutral feedback, and
+answer-specific feedback are rendered as Markdown with the same Jinja variables
+and Pandoc filters used for pages. Correct and incorrect feedback are rendered
+as plain text because Canvas displays HTML tags literally in those fields:
 
 ```yaml
 title: "Exit Ticket: Lecture 01"
