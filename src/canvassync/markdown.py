@@ -164,6 +164,60 @@ def render_markdown_text(
     return postprocess_html(canvas_course, html, source)
 
 
+def add_source_css(
+    canvas_course: CanvasCourse,
+    html: str,
+    source: TextSource,
+) -> str:
+    """Add source-specific CSS before CSS inlining.
+
+    Args:
+        canvas_course: Connected Canvas course wrapper.
+        html: Rendered HTML.
+        source: Path or text source used for relative assets.
+
+    Returns:
+        HTML with adjacent source CSS prepended in a ``style`` element when a
+        matching CSS file exists.
+    """
+    if not isinstance(source, Path):
+        return html
+
+    css_path = canvas_course.root / source.with_suffix(".css")
+    if not css_path.exists():
+        return html
+
+    css = css_path.read_text(encoding="utf8")
+    return f"<style>\n{css}\n</style>\n{html}"
+
+
+def rewrite_image_sources(
+    canvas_course: CanvasCourse,
+    soup: BeautifulSoup,
+    source: TextSource,
+) -> None:
+    """Upload local images and rewrite their sources for Canvas.
+
+    Args:
+        canvas_course: Connected Canvas course wrapper.
+        soup: Parsed HTML document to update in place.
+        source: Path or text source used for relative assets.
+    """
+    if not isinstance(source, Path):
+        return
+
+    for img in soup.find_all("img"):
+        img_src = cast(str, img["src"])
+        _, file = canvas_course.upload_file(
+            canvas_course.root / source.parent / img_src
+        )
+        file_url = (
+            f"/courses/{canvas_course.course.id:}/files/{file.id:}/preview"
+        )
+
+        img["src"] = file_url
+
+
 def postprocess_html(
     canvas_course: CanvasCourse,
     html: str,
@@ -179,26 +233,10 @@ def postprocess_html(
     Returns:
         Canvas-ready HTML after CSS inlining and image URL rewriting.
     """
-    if isinstance(source, Path):
-        css_path = canvas_course.root / source.with_suffix(".css")
-        if css_path.exists():
-            css = css_path.read_text(encoding="utf8")
-            html = f"<style>\n{css}\n</style>\n{html}"
-
+    html = add_source_css(canvas_course, html, source)
     html = css_inline.inline(html)
+
     soup = BeautifulSoup(html, "lxml")
-
-    for img in soup.find_all("img"):
-        assert isinstance(source, Path)
-
-        img_src = cast(str, img["src"])
-        _, file = canvas_course.upload_file(
-            canvas_course.root / source.parent / img_src
-        )
-        file_url = (
-            f"/courses/{canvas_course.course.id:}/files/{file.id:}/preview"
-        )
-
-        img["src"] = file_url
+    rewrite_image_sources(canvas_course, soup, source)
 
     return soup.prettify()
