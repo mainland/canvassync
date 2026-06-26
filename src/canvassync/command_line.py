@@ -14,6 +14,7 @@ from rich import print
 from rich.console import Console
 from rich.markup import escape
 
+from .markdown import render_markdown
 from .sync import CanvasSync
 
 logger = logging.getLogger(__name__)
@@ -290,7 +291,11 @@ class SyncCommand(Command):
         Args:
             args: The parsed arguments.
         """
-        rendered = self.sync_obj.render_markdown(args.path)
+        # CanvasSync is not yet a CanvasCourse but has what rendering uses.
+        rendered = render_markdown(
+            self.sync_obj,  # type: ignore[arg-type]
+            args.path,
+        )
 
         if args.output:
             with args.output.open("w", encoding="utf8") as f:
