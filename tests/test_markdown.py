@@ -7,7 +7,27 @@ from typing import cast
 from bs4 import BeautifulSoup
 
 from canvassync.course import CanvasCourse
-from canvassync.markdown import add_source_css, rewrite_image_sources
+from canvassync.markdown import (
+    add_source_css,
+    postprocess_html,
+    rewrite_image_sources,
+    rewrite_math_span_delimiters,
+)
+
+
+def test_rewrite_math_span_delimiters_updates_display_math() -> None:
+    html = (
+        '<p><span class="math inline">\\(x + 1\\)</span> '
+        '<span class="math display">\\[y = mx + b\\]</span></p>'
+    )
+    soup = BeautifulSoup(html, "lxml")
+
+    rewrite_math_span_delimiters(soup)
+
+    rewritten = str(soup)
+    assert r"\(x + 1\)" in rewritten
+    assert "$$y = mx + b$$" in rewritten
+    assert r"\[" not in rewritten
 
 
 def test_add_source_css_prepends_adjacent_css(tmp_path: Path) -> None:
@@ -41,3 +61,15 @@ def test_rewrite_image_sources_uploads_relative_images(
     img = soup.find("img")
     assert img is not None
     assert img["src"] == "/courses/10/files/20/preview"
+
+
+def test_postprocess_html_rewrites_math_spans(tmp_path: Path) -> None:
+    canvas_course = cast(
+        CanvasCourse, SimpleNamespace(root=tmp_path, config={})
+    )
+    html = '<span class="math display">\\[x^2\\]</span>'
+
+    result = postprocess_html(canvas_course, html, "inline")
+
+    assert "$$x^2$$" in result
+    assert r"\[" not in result

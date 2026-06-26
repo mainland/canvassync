@@ -191,6 +191,36 @@ def add_source_css(
     return f"<style>\n{css}\n</style>\n{html}"
 
 
+def rewrite_math_span_delimiters(soup: BeautifulSoup) -> None:
+    r"""Rewrite Pandoc MathJax delimiters inside math spans for Canvas.
+
+    Pandoc's ``--mathjax`` output wraps display math in ``span.math`` elements
+    containing ``\[...\]``. Canvas accepts the spans but expects dollar
+    delimiters for display math in the text. Inline ``\(...\)`` delimiters
+    already work and are left unchanged.
+
+    Args:
+        soup: Parsed HTML document to update in place.
+    """
+    for span in soup.find_all("span"):
+        raw_classes = span.get("class")
+        classes: list[str] = (
+            list(raw_classes)
+            if isinstance(raw_classes, list)
+            else str(raw_classes or "").split()
+        )
+
+        if "math" not in classes or "display" not in classes:
+            continue
+
+        math_text = span.get_text().strip()
+        if math_text.startswith(r"\[") and math_text.endswith(r"\]"):
+            math_text = math_text[2:-2]
+
+        span.clear()
+        span.append(f"$${math_text}$$")
+
+
 def rewrite_image_sources(
     canvas_course: CanvasCourse,
     soup: BeautifulSoup,
@@ -237,6 +267,7 @@ def postprocess_html(
     html = css_inline.inline(html)
 
     soup = BeautifulSoup(html, "lxml")
+    rewrite_math_span_delimiters(soup)
     rewrite_image_sources(canvas_course, soup, source)
 
     return soup.prettify()
