@@ -221,9 +221,12 @@ modules:
 Each item needs a `title` and one content key. Nested `items` become indented
 module items.
 
-- `page`: render a Markdown file and create or update a Canvas page.
+- `page`: render a Markdown file and create or update a Canvas page. Optional
+  `publish_at` schedules page publication; `unlock_at` is also accepted for
+  compatibility with other item types.
 - `page_contents`: render inline Markdown text and create or update a Canvas
-  page.
+  page. Optional `publish_at` schedules page publication; `unlock_at` is also
+  accepted for compatibility with other item types.
 - `file`: upload a local file and add it to the module. Optional file
   availability fields include `unlock_at`, `lock_at`, and `locked`. To show a
   file link but keep the file locked until a date, use `published: true` with
