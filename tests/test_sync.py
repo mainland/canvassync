@@ -190,6 +190,28 @@ class FakeEditable:
         return self
 
 
+class FakeAssignment:
+    id: int
+    description: str | None
+    events: list[Event]
+    published: bool
+
+    def __init__(
+        self,
+        events: list[Event],
+        published: bool = True,
+    ) -> None:
+        self.id = 1
+        self.description = None
+        self.events = events
+        self.published = published
+
+    def edit(self, **kwargs: Any) -> FakeAssignment:
+        self.events.append(("assignment_edit", kwargs))
+
+        return self
+
+
 class FakeCanvasSync(CanvasSync):
     page: FakePage
     updated_pages: list[dict[str, str]]
@@ -202,6 +224,16 @@ class FakeCanvasSync(CanvasSync):
         self.updated_pages.append({"title": title, "html": html})
 
         return self.page
+
+
+class FakeAssignmentCanvasSync(CanvasSync):
+    assignment: FakeAssignment
+
+    def __init__(self, assignment: FakeAssignment) -> None:
+        self.assignment = assignment
+
+    def get_assignment(self, name: str) -> FakeAssignment | None:
+        return self.assignment
 
 
 def fake_render_markdown(
@@ -402,4 +434,22 @@ def test_sync_page_item_reasserts_matching_publish_at_after_publish_update(
             "page_edit",
             {"wiki_page": {"publish_at": "2026-01-12T09:00:00-05:00"}},
         ),
+    ]
+
+
+def test_sync_assignment_item_unpublishes_assignment() -> None:
+    events: list[Event] = []
+    assignment = FakeAssignment(events, published=True)
+    sync_obj = FakeAssignmentCanvasSync(assignment)
+
+    result = sync_obj.sync_assignment_item(
+        {
+            "title": "Lab: The Metacircular Evaluator",
+            "published": False,
+        }
+    )
+
+    assert result is assignment
+    assert events == [
+        ("assignment_edit", {"assignment": {"published": False}})
     ]

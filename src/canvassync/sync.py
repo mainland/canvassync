@@ -827,6 +827,10 @@ class CanvasSync(CanvasCourse):
             if attr in item and getattr(assignment, attr, None) != item[attr]:
                 assignment.edit(assignment={attr: item[attr]})
 
+        published = item.get("published", False)
+        if getattr(assignment, "published", None) != published:
+            assignment.edit(assignment={"published": published})
+
         return assignment
 
 
