@@ -11,6 +11,7 @@ import dateutil.parser
 from canvasapi.assignment import Assignment
 from canvasapi.course import Course
 from canvasapi.module import Module, ModuleItem
+from canvasapi.page import Page
 from rich import print
 
 from .course import (
@@ -158,6 +159,20 @@ def get_page_source(item: ModuleItemConfig) -> TextSource:
         return Path(item["page"])
     else:
         return cast(str, item["page_contents"])
+
+
+def get_page_publish_at(item: ModuleItemConfig) -> str | None:
+    """Return the configured page publication schedule.
+
+    Args:
+        item: Page module item configuration dictionary.
+
+    Returns:
+        Scheduled publication date string, or ``None`` when no schedule is
+        configured.
+
+    """
+    return cast(str | None, item.get("publish_at", item.get("unlock_at")))
 
 
 class CanvasSync(CanvasCourse):
@@ -481,17 +496,7 @@ class CanvasSync(CanvasCourse):
             module_attrs["published"] = module.get("published", False)
         course_module.edit(module=module_attrs)
 
-        # Set date attributes
-        for date_attr in ["unlock_at"]:
-            if date_attr in module:
-                dt = parse_datetime(module[date_attr])
-
-                if not hasattr(module, date_attr) or (
-                    hasattr(module, date_attr)
-                    and dt
-                    != dateutil.parser.isoparse(getattr(module, date_attr))
-                ):
-                    course_module.edit(module={date_attr: dt.isoformat()})
+        sync_date_attrs(module, course_module, "module", ["unlock_at"])
 
         self.sync_module_assignment_overrides(module, course_module)
 
@@ -631,6 +636,9 @@ class CanvasSync(CanvasCourse):
             module_item={"published": item.get("published", False)}
         )
 
+        if the_type == "Page":
+            self.sync_page_publish_at(page, item)
+
         return course_item
 
     def sync_module_item(
@@ -741,7 +749,32 @@ class CanvasSync(CanvasCourse):
 
         course_item.edit(module_item=attrs)
 
+        if the_type == "Page":
+            self.sync_page_publish_at(page, item)
+
         return True
+
+    def sync_page_publish_at(self, page: Page, item: ModuleItemConfig) -> Page:
+        """Synchronize scheduled publication for a Canvas page item.
+
+        Canvas pages use ``publish_at`` for scheduled publication. Canvas may
+        clear that value when the containing module item publish state is
+        updated, so configured schedules are always re-sent.
+
+        Args:
+            page: Canvas page object.
+            item: Page module item configuration dictionary.
+
+        Returns:
+            Updated Canvas page object, or the original page when no schedule
+            is configured.
+
+        """
+        if (publish_at_config := get_page_publish_at(item)) is not None:
+            publish_at = parse_datetime(publish_at_config).isoformat()
+            page = page.edit(wiki_page={"publish_at": publish_at})
+
+        return page
 
     def sync_assignment_item(self, item: ModuleItemConfig) -> Assignment:
         """Synchronize an assignment with a module item's configuration.
@@ -783,18 +816,43 @@ class CanvasSync(CanvasCourse):
         ):
             assignment.edit(assignment={"description": html})
 
-        for date_attr in ["due_at", "lock_at", "unlock_at"]:
-            if date_attr in item:
-                dt = parse_datetime(item[date_attr])
-
-                if not getattr(assignment, date_attr, None) or (
-                    dt
-                    != dateutil.parser.isoparse(getattr(assignment, date_attr))
-                ):
-                    assignment.edit(assignment={date_attr: dt.isoformat()})
+        sync_date_attrs(
+            item,
+            assignment,
+            "assignment",
+            ["due_at", "lock_at", "unlock_at"],
+        )
 
         for attr in ["points_possible"]:
             if attr in item and getattr(assignment, attr, None) != item[attr]:
                 assignment.edit(assignment={attr: item[attr]})
 
+        published = item.get("published", False)
+        if getattr(assignment, "published", None) != published:
+            assignment.edit(assignment={"published": published})
+
         return assignment
+
+
+def sync_date_attrs(
+    item: ModuleItemConfig,
+    obj: Any,
+    key: str,
+    attrs: list[str],
+) -> None:
+    """Synchronize date attributes for a Canvas object.
+
+    Args:
+        item: Module item configuration dictionary.
+        obj: Canvas object with date attributes.
+        key: Canvas API payload key to pass to ``obj.edit``.
+        attrs: List of date attribute names.
+
+    """
+    for date_attr in attrs:
+        if date_attr in item:
+            dt = parse_datetime(item[date_attr])
+            current = getattr(obj, date_attr, None)
+
+            if not current or dt != dateutil.parser.isoparse(current):
+                obj.edit(**{key: {date_attr: dt.isoformat()}})
