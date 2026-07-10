@@ -65,7 +65,9 @@ def make_filter(
 
 
 def flatten_items(
-    items: list[ModuleItemConfig], indent: int = 0
+    items: list[ModuleItemConfig],
+    indent: int = 0,
+    force_sync: bool = False,
 ) -> list[ModuleItemConfig]:
     """Flatten nested module items.
 
@@ -76,6 +78,8 @@ def flatten_items(
         items: The module items, whose entries may nest further items under an
             `items` key.
         indent: The nesting depth of `items`.
+        force_sync: Whether to include the subitems of items that set `sync` to
+            false.
 
     Returns:
         The items and all their descendants in document order.
@@ -88,7 +92,12 @@ def flatten_items(
 
         subitems = []
         if "items" in flat_item:
-            subitems = flatten_items(flat_item["items"], indent=indent + 1)
+            if force_sync or flat_item.get("sync", True):
+                subitems = flatten_items(
+                    flat_item["items"],
+                    indent=indent + 1,
+                    force_sync=force_sync,
+                )
             del flat_item["items"]
 
         result.append(flat_item)
@@ -193,7 +202,7 @@ class CanvasSync(CanvasCourse):
                 of the item being synchronized, or `None` for the module
                 itself.
             force_sync: Whether to synchronize module items of modules that set
-                `sync` to false.
+                `sync` to false, and subitems of items that set it to false.
         """
         self.sync_syllabus(self.course)
 
@@ -482,7 +491,7 @@ class CanvasSync(CanvasCourse):
                 of the item being synchronized, or `None` for the module
                 itself.
             force_sync: Whether to synchronize module items of modules that set
-                `sync` to false.
+                `sync` to false, and subitems of items that set it to false.
         """
         if pred is not None and not pred(course_module.name):
             return
@@ -511,7 +520,8 @@ class CanvasSync(CanvasCourse):
 
         # Flatten module items
         module_items = flatten_items(
-            cast(list[ModuleItemConfig], module.get("items", []))
+            cast(list[ModuleItemConfig], module.get("items", [])),
+            force_sync=force_sync,
         )
 
         # Sync module items

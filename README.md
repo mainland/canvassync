@@ -64,7 +64,7 @@ Common commands:
   assignments, and classic quizzes.
 - `sync --limit TEXT`: synchronize only modules whose names match `TEXT`.
   Repeat `--limit` to match more than one module.
-- `sync --force-sync`: synchronize module items even for modules with
+- `sync --force-sync`: synchronize module items even for modules or items with
   `sync: false`. `--force` is an alias.
 - `render PATH`: render one Markdown file to HTML without updating Canvas pages
   or modules. Local images may still be uploaded during rendering.
@@ -243,6 +243,10 @@ module items.
 - `vars`: item-specific template variables. These are available when rendering
   that item's `page`, `page_contents`, assignment `description`, or assignment
   `description_contents`, and override top-level `vars` with the same name.
+- `sync`: whether nested `items` below this item are synchronized. Defaults to
+  `true`; set to `false` to synchronize this item while deleting existing
+  indented Canvas subitems. Use `sync --force-sync` to synchronize those
+  subitems anyway.
 - No content key: create a Canvas module text header.
 
 Paths are resolved relative to the config file directory unless `--root` is

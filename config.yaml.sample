@@ -52,6 +52,9 @@ modules:
     items:
       - title: "Readings"
         published: true
+        # Item sync defaults to true. Set sync: false to delete nested
+        # subitems under this item.
+        sync: true
         items:
           - title: "Week 1 Reading"
             published: true

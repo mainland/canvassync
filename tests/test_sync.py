@@ -177,6 +177,72 @@ class FakeModule:
         return self.module_item
 
 
+class FakeExistingModuleItem:
+    type: str
+    title: str
+    indent: int
+    events: list[Event]
+    deleted: bool
+
+    def __init__(self, title: str, indent: int, events: list[Event]) -> None:
+        self.type = "SubHeader"
+        self.title = title
+        self.indent = indent
+        self.events = events
+        self.deleted = False
+
+    def edit(self, **kwargs: Any) -> FakeExistingModuleItem:
+        attrs = kwargs["module_item"]
+        self.title = attrs["title"]
+        self.indent = attrs["indent"]
+        self.events.append(
+            (
+                "existing_module_item_edit",
+                {"title": self.title, "module_item": attrs},
+            )
+        )
+
+        return self
+
+    def delete(self) -> None:
+        self.deleted = True
+        self.events.append(
+            ("existing_module_item_delete", {"title": self.title})
+        )
+
+
+class FakeExistingModule:
+    name: str
+    items: list[FakeExistingModuleItem]
+    events: list[Event]
+
+    def __init__(
+        self, items: list[FakeExistingModuleItem], events: list[Event]
+    ) -> None:
+        self.name = "Week 1"
+        self.items = items
+        self.events = events
+
+    def edit(self, **kwargs: Any) -> FakeExistingModule:
+        self.events.append(("module_edit", kwargs))
+
+        return self
+
+    def get_module_items(self) -> list[FakeExistingModuleItem]:
+        return [item for item in self.items if not item.deleted]
+
+    def create_module_item(
+        self, module_item: dict[str, Any]
+    ) -> FakeExistingModuleItem:
+        item = FakeExistingModuleItem(
+            module_item["title"], module_item["indent"], self.events
+        )
+        self.items.insert(module_item["position"] - 1, item)
+        self.events.append(("create_existing_module_item", module_item))
+
+        return item
+
+
 class FakeEditable:
     events: list[Event]
 
@@ -262,6 +328,83 @@ def page_item_with_unlock_at() -> dict[str, Any]:
         "unlock_at": "2026-01-12T09:00:00-05:00",
         "indent": 0,
     }
+
+
+def test_flatten_items_skips_subitems_when_sync_false() -> None:
+    items: list[dict[str, Any]] = [
+        {
+            "title": "Readings",
+            "sync": False,
+            "items": [{"title": "Week 1 Reading", "file": "week-01.pdf"}],
+        },
+        {
+            "title": "Assignments",
+            "items": [{"title": "Assignment 1"}],
+        },
+    ]
+
+    assert sync_module.flatten_items(items) == [
+        {"title": "Readings", "sync": False, "indent": 0},
+        {"title": "Assignments", "indent": 0},
+        {"title": "Assignment 1", "indent": 1},
+    ]
+
+
+def test_flatten_items_force_sync_includes_sync_false_subitems() -> None:
+    items: list[dict[str, Any]] = [
+        {
+            "title": "Readings",
+            "sync": False,
+            "items": [{"title": "Week 1 Reading", "file": "week-01.pdf"}],
+        }
+    ]
+
+    assert sync_module.flatten_items(items, force_sync=True) == [
+        {"title": "Readings", "sync": False, "indent": 0},
+        {"title": "Week 1 Reading", "file": "week-01.pdf", "indent": 1},
+    ]
+
+
+def test_sync_module_deletes_leftover_subitems_when_item_sync_false() -> None:
+    events: list[Event] = []
+    parent = FakeExistingModuleItem("Readings", 0, events)
+    child = FakeExistingModuleItem("Manual Reading", 1, events)
+    course_module = FakeExistingModule([parent, child], events)
+    sync_obj = object.__new__(CanvasSync)
+
+    sync_obj.sync_module(
+        {
+            "name": "Week 1",
+            "published": True,
+            "items": [
+                {
+                    "title": "Readings",
+                    "published": True,
+                    "sync": False,
+                    "items": [{"title": "Week 1 Reading"}],
+                },
+            ],
+        },
+        course_module,
+    )
+
+    assert child.deleted
+    assert events == [
+        ("module_edit", {"module": {"name": "Week 1", "published": True}}),
+        (
+            "existing_module_item_edit",
+            {
+                "title": "Readings",
+                "module_item": {
+                    "title": "Readings",
+                    "indent": 0,
+                    "position": 1,
+                    "published": True,
+                },
+            },
+        ),
+        ("existing_module_item_delete", {"title": "Manual Reading"}),
+    ]
 
 
 def test_sync_date_attrs_uses_dynamic_payload_key() -> None:

@@ -176,7 +176,10 @@ class SyncCommand(Command):
             "--force",
             action="store_true",
             default=False,
-            help="synchronize module items even when a module has sync: false",
+            help=(
+                "synchronize module items even when a module or item has "
+                "sync: false"
+            ),
         )
         sync_parser.set_defaults(func=self.sync)
 
