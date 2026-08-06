@@ -244,6 +244,24 @@ def test_quiz_question_answers_expands_true_false(
     ]
 
 
+def test_quiz_answer_payload_renders_multiple_choice_markdown_as_text(
+    tmp_path: Path,
+) -> None:
+    sync = fake_sync(tmp_path)
+
+    payload = quiz_sync.quiz_answer_payload(
+        sync,
+        {"text": "`Add X (Mul (Lit 2) Y)`", "correct": True},
+        "multiple_choice_question",
+        Path("quiz.yaml"),
+    )
+
+    assert payload == {
+        "answer_text": "Add X (Mul (Lit 2) Y)",
+        "answer_weight": 100,
+    }
+
+
 def test_normalize_quiz_availability_override_resolves_section(
     tmp_path: Path,
 ) -> None:

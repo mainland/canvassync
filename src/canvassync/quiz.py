@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import yaml
+from bs4 import BeautifulSoup
 from canvasapi.quiz import Quiz
 
 from .markdown import render_markdown_contents, render_template
@@ -246,6 +247,40 @@ def render_quiz_comment(
     )
 
 
+def render_quiz_answer_text(
+    sync_obj: CanvasSync,
+    value: Any,
+    source_path: Path,
+    template_vars: ConfigDict | None = None,
+) -> str:
+    """Render Markdown as plain text for a displayed quiz answer.
+
+    Canvas classic quiz answer choices escape HTML. Render Markdown first, then
+    extract its text so inline code keeps its content and spacing without
+    exposing Markdown delimiters or HTML tags.
+
+    Args:
+        sync_obj: Synchronization object used for rendering context.
+        value: Source answer text to render.
+        source_path: Path used to resolve relative Markdown references.
+        template_vars: Optional template variables for Markdown rendering.
+
+    Returns:
+        Rendered plain text suitable for a Canvas answer field.
+
+    """
+    rendered_html = render_quiz_markdown(
+        sync_obj,
+        value,
+        source_path,
+        template_vars=template_vars,
+    )
+    soup = BeautifulSoup(rendered_html, "lxml")
+    root = soup.body if soup.body is not None else soup
+
+    return root.get_text().strip()
+
+
 def quiz_attrs(
     sync_obj: CanvasSync,
     item: ModuleItemConfig,
@@ -412,8 +447,17 @@ def quiz_answer_payload(
     if weight is None:
         weight = 100 if correct else 0
 
+    answer_text = str(text)
+    if question_type == "multiple_choice_question":
+        answer_text = render_quiz_answer_text(
+            sync_obj,
+            text,
+            source_path,
+            template_vars=template_vars,
+        )
+
     payload: ConfigDict = {
-        "answer_text": str(text),
+        "answer_text": answer_text,
         "answer_weight": int(weight),
     }
 
