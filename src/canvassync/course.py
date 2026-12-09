@@ -3,6 +3,8 @@
 import datetime
 import logging
 import re
+import sys
+from copy import copy
 from functools import cached_property
 from pathlib import Path
 from typing import Any, cast
@@ -12,11 +14,13 @@ from bs4 import BeautifulSoup
 from canvasapi import Canvas
 from canvasapi import __version__ as canvasapi_version
 from canvasapi.assignment import Assignment
+from canvasapi.canvas_object import CanvasObject
 from canvasapi.course import Course
 from canvasapi.file import File
 from canvasapi.folder import Folder
 from canvasapi.module import Module
 from canvasapi.page import Page
+from canvasapi.quiz import Quiz
 
 from .util import parse_datetime
 
@@ -30,6 +34,60 @@ type ModuleItemConfig = dict[str, Any]
 
 type ModuleAssignmentOverrideConfig = dict[str, Any]
 """A module assignment override configuration dictionary."""
+
+
+def report_change(action: str) -> None:
+    """Print a planned Canvas change to standard error.
+
+    Args:
+        action: Description of the operation that would run.
+    """
+    print(f"Would {action}", file=sys.stderr)
+
+
+def edit_canvas_object[CanvasObjectT: CanvasObject](
+    obj: CanvasObjectT,
+    key: str,
+    attrs: ConfigDict,
+    dry_run: bool = False,
+) -> CanvasObjectT:
+    """Edit a Canvas object or return an edited local copy during a dry run.
+
+    Args:
+        obj: Canvas object to edit.
+        key: Canvas API payload key.
+        attrs: Attributes to update.
+        dry_run: Report the edit without sending it to Canvas.
+
+    Returns:
+        Edited Canvas object or its local preview.
+    """
+    if not dry_run:
+        return cast(CanvasObjectT, obj.edit(**{key: attrs}))
+
+    title = getattr(
+        obj, "title", getattr(obj, "name", getattr(obj, "question_name", ""))
+    )
+    report_change(
+        f"update {key.replace('_', ' ')} '{title}' "
+        f"({', '.join(sorted(attrs))})"
+    )
+    preview = copy(obj)
+    for attr, value in attrs.items():
+        setattr(preview, attr, value)
+    return preview
+
+
+def is_preview(obj: object) -> bool:
+    """Return whether an object exists only in the local dry-run preview.
+
+    Args:
+        obj: Canvas object to inspect.
+
+    Returns:
+        Whether the object has no corresponding Canvas resource.
+    """
+    return getattr(obj, "_canvassync_preview", False) is True
 
 
 def normalize_html(html: str) -> str:
@@ -67,17 +125,23 @@ class CanvasCourse:
     Attributes:
         config: Canvas sync configuration.
         root: Root path of the course content.
+        dry_run: Whether to report planned changes without writing to Canvas.
     """
 
     config: ConfigDict
     root: Path
     _folders: list[Folder] | None = None
 
+    dry_run: bool = False
+
+    _next_preview_id: int = -1
+
     def __init__(
         self,
         config_path: Path,
         root: Path | None = None,
         api_key: str | None = None,
+        dry_run: bool = False,
     ) -> None:
         """Initialize a Canvas course wrapper from a config file.
 
@@ -86,17 +150,59 @@ class CanvasCourse:
             root: Optional course content root. Defaults to the config file's
               parent directory.
             api_key: Optional API key override.
+            dry_run: Report planned changes without writing to Canvas.
 
         """
         with config_path.open("r", encoding="utf8") as f:
             self.config = cast(ConfigDict, yaml.safe_load(f))
 
         self._api_key = api_key
+        self.dry_run = dry_run
+        self._preview_files: dict[Path, File] = {}
+        self._preview_pages: dict[str, Page] = {}
+        self._preview_quizzes: dict[str, Quiz] = {}
 
         if root is None:
             self.root = config_path.parent
         else:
             self.root = root
+
+    def preview_object[CanvasObjectT: CanvasObject](
+        self, cls: type[CanvasObjectT], attrs: ConfigDict
+    ) -> CanvasObjectT:
+        """Construct a local stand-in for a planned Canvas resource.
+
+        Negative IDs distinguish planned resources from real Canvas IDs. The
+        object has no requester, so it cannot send API requests.
+
+        Args:
+            cls: Canvas API object class.
+            attrs: Attributes needed by later synchronization steps.
+
+        Returns:
+            Local Canvas object with a unique negative ID.
+        """
+        object_id = self._next_preview_id
+        self._next_preview_id -= 1
+        return cast(
+            CanvasObjectT,
+            cls(
+                None,
+                {**attrs, "id": object_id, "_canvassync_preview": True},
+            ),
+        )
+
+    def delete_canvas_object(self, obj: Any) -> None:
+        """Delete a Canvas object or report its planned deletion.
+
+        Args:
+            obj: Canvas object to delete.
+        """
+        if self.dry_run:
+            title = getattr(obj, "title", getattr(obj, "question_name", ""))
+            report_change(f"delete {type(obj).__name__} '{title}'")
+        else:
+            obj.delete()
 
     @property
     def api_url(self) -> str:
@@ -305,6 +411,9 @@ class CanvasCourse:
         if not filepath.exists():
             raise FileNotFoundError(f"File '{filepath:}' does not exist")
 
+        if self.dry_run and filepath in self._preview_files:
+            return True, self._preview_files[filepath]
+
         parent_folder_path: str = str(filepath.relative_to(self.root).parent)
         file: File | None = self.get_file(
             filepath.name, parent_folder_path=parent_folder_path
@@ -336,6 +445,12 @@ class CanvasCourse:
             return False, file
 
         logger.debug("Uploading '%s'", str(filepath))
+        if self.dry_run:
+            report_change(f"upload file '{filepath}'")
+            preview = self.preview_object(File, {"filename": filepath.name})
+            self._preview_files[filepath] = preview
+            return True, preview
+
         success, response = self.course.upload(
             filepath, parent_folder_path=parent_folder_path
         )
@@ -370,7 +485,12 @@ class CanvasCourse:
         elif published:
             attrs["locked"] = False
 
-        file.update(**attrs)
+        if self.dry_run:
+            report_change(
+                f"update file '{file.filename}' ({', '.join(sorted(attrs))})"
+            )
+        else:
+            file.update(**attrs)
 
     def get_page(self, id_or_url: str) -> Page:
         """Get a Canvas page by ID or URL slug.
@@ -397,6 +517,9 @@ class CanvasCourse:
             ValueError: If multiple pages match ``title``.
 
         """
+        if self.dry_run and title in self._preview_pages:
+            return self._preview_pages[title]
+
         pages = list(self.course.get_pages(search_term=title))
         if len(pages) == 0:
             return None
@@ -419,13 +542,33 @@ class CanvasCourse:
         page = self.get_page_by_title(title)
         if page is None:
             logger.debug("Creating page '%s'", title)
+            if self.dry_run:
+                report_change(f"create page '{title}'")
+                page = self.preview_object(
+                    Page,
+                    {
+                        "title": title,
+                        "body": html,
+                        "url": (
+                            f"canvassync-preview-{abs(self._next_preview_id)}"
+                        ),
+                        "html_url": "",
+                    },
+                )
+                self._preview_pages[title] = page
+                return page
             return self.course.create_page(
                 wiki_page={"title": title, "body": html}
             )
 
         if page.body is None or not html_equiv(html, page.body):
             logger.debug("Updating page '%s'", title)
-            page.edit(wiki_page={"body": html})
+            page = edit_canvas_object(
+                page, "wiki_page", {"body": html}, self.dry_run
+            )
+
+        if self.dry_run:
+            self._preview_pages[title] = page
 
         return page
 
@@ -462,7 +605,13 @@ class CanvasCourse:
         Returns:
             Raw response object returned by the underlying requests session.
 
+        Raises:
+            ValueError: A write was attempted during a dry run.
+
         """
+        if self.dry_run and method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+            raise ValueError(f"Cannot send {method} during a dry run")
+
         requester = self.canvas_requester
         url = f"{requester.base_url}{path}"
         headers = {
@@ -564,6 +713,9 @@ class CanvasCourse:
             Assignment override dictionaries returned by Canvas.
 
         """
+        if is_preview(course_module):
+            return []
+
         response = self.canvas_get(
             self.module_assignment_overrides_path(course_module),
             per_page=100,
@@ -586,6 +738,12 @@ class CanvasCourse:
             overrides: Assignment override dictionaries to send to Canvas.
 
         """
+        if self.dry_run:
+            report_change(
+                f"set assignment overrides for module '{course_module.name}'"
+            )
+            return
+
         self.canvas_put(
             self.module_assignment_overrides_path(course_module),
             json={"overrides": overrides},

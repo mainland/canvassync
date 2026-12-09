@@ -10,6 +10,7 @@ import yaml
 from bs4 import BeautifulSoup
 from canvasapi.quiz import Quiz
 
+from .course import edit_canvas_object, is_preview, report_change
 from .markdown import render_markdown_contents, render_template
 from .util import format_canvas_datetime
 
@@ -95,6 +96,9 @@ def get_quiz(sync_obj: CanvasSync, title: str) -> Quiz | None:
         The matching quiz, or ``None`` when no quiz has that title.
 
     """
+    if sync_obj.dry_run and title in sync_obj._preview_quizzes:
+        return sync_obj._preview_quizzes[title]
+
     quizzes = sync_obj.course.get_quizzes()
 
     for quiz in quizzes:
@@ -719,7 +723,7 @@ def sync_quiz_questions(
             f"Quiz '{quiz_config['title']:}' has duplicate question ids"
         )
 
-    current_questions = list(quiz.get_questions())
+    current_questions = [] if is_preview(quiz) else list(quiz.get_questions())
     current_by_name = {
         str(question.question_name): question for question in current_questions
     }
@@ -727,14 +731,20 @@ def sync_quiz_questions(
     for question in desired:
         current = current_by_name.get(str(question["question_name"]))
         if current is None:
-            quiz.create_question(question=question)
+            if sync_obj.dry_run:
+                report_change(
+                    f"create question '{question['question_name']}' "
+                    f"for quiz '{quiz.title}'"
+                )
+            else:
+                quiz.create_question(question=question)
         else:
-            current.edit(question=question)
+            edit_canvas_object(current, "question", question, sync_obj.dry_run)
 
     desired_names = set(names)
     for question in current_questions:
         if str(question.question_name) not in desired_names:
-            question.delete()
+            sync_obj.delete_canvas_object(question)
 
 
 def assignment_override_value(
@@ -878,7 +888,11 @@ def sync_quiz_assignment_overrides(
         )
         return
 
-    assignment = sync_obj.course.get_assignment(assignment_id)
+    assignment = (
+        None
+        if is_preview(quiz)
+        else sync_obj.course.get_assignment(assignment_id)
+    )
     availability = quiz_config.get("availability") or []
     desired = [
         normalize_quiz_availability_override(sync_obj, override)
@@ -887,7 +901,7 @@ def sync_quiz_assignment_overrides(
             availability,
         )
     ]
-    current = list(assignment.get_overrides())
+    current = [] if assignment is None else list(assignment.get_overrides())
     current_by_key = {
         key: override
         for override in current
@@ -903,14 +917,26 @@ def sync_quiz_assignment_overrides(
         key = assignment_override_key(sync_obj, override)
         current_override = current_by_key.get(key) if key is not None else None
         if current_override is None:
-            assignment.create_override(assignment_override=override)
+            if sync_obj.dry_run:
+                report_change(
+                    f"create availability override '{override['title']}' "
+                    f"for quiz '{quiz.title}'"
+                )
+            else:
+                assert assignment is not None
+                assignment.create_override(assignment_override=override)
         else:
-            current_override.edit(assignment_override=override)
+            edit_canvas_object(
+                current_override,
+                "assignment_override",
+                override,
+                sync_obj.dry_run,
+            )
 
     for override in current:
         key = assignment_override_key(sync_obj, override)
         if key is not None and key not in desired_keys:
-            override.delete()
+            sync_obj.delete_canvas_object(override)
 
 
 def sync_quiz_spec_item(
@@ -939,7 +965,19 @@ def sync_quiz_spec_item(
 
     if quiz is None:
         logger.debug("Creating classic quiz '%s'", title)
-        quiz = sync_obj.course.create_quiz({**attrs, "published": False})
+        create_attrs = {**attrs, "published": False}
+        if sync_obj.dry_run:
+            report_change(f"create classic quiz '{title}'")
+            quiz = sync_obj.preview_object(
+                Quiz, {**create_attrs, "unpublishable": True}
+            )
+            if attrs.get("quiz_type", "assignment") in (
+                "assignment",
+                "graded_survey",
+            ):
+                quiz.assignment_id = quiz.id
+        else:
+            quiz = sync_obj.course.create_quiz(create_attrs)
     else:
         update_attrs = dict(attrs)
         if final_published is False and getattr(quiz, "published", False):
@@ -951,12 +989,13 @@ def sync_quiz_spec_item(
                     quiz.title,
                 )
 
-        quiz = quiz.edit(quiz=update_attrs)
+        quiz = edit_canvas_object(quiz, "quiz", update_attrs, sync_obj.dry_run)
 
     warn_quiz_points_mismatch(sync_obj, quiz_config)
     if can_sync_quiz_questions(sync_obj, quiz, created):
         sync_quiz_questions(sync_obj, quiz, item, quiz_config, source_path)
-        quiz = sync_obj.course.get_quiz(quiz.id)
+        if not sync_obj.dry_run:
+            quiz = sync_obj.course.get_quiz(quiz.id)
 
     sync_quiz_assignment_overrides(sync_obj, quiz, quiz_config)
 
@@ -970,7 +1009,12 @@ def sync_quiz_spec_item(
             quiz.title,
         )
     elif bool(getattr(quiz, "published", False)) != final_published:
-        quiz = quiz.edit(quiz={"published": final_published})
+        quiz = edit_canvas_object(
+            quiz, "quiz", {"published": final_published}, sync_obj.dry_run
+        )
+
+    if sync_obj.dry_run:
+        sync_obj._preview_quizzes[title] = quiz
 
     return quiz
 
@@ -993,6 +1037,11 @@ def sync_quiz_title_item(sync_obj: CanvasSync, item: ModuleItemConfig) -> Quiz:
         return quiz
 
     logger.debug("Creating classic quiz '%s'", title)
+    if sync_obj.dry_run:
+        report_change(f"create classic quiz '{title}'")
+        quiz = sync_obj.preview_object(Quiz, {"title": title})
+        sync_obj._preview_quizzes[title] = quiz
+        return quiz
     return sync_obj.course.create_quiz({"title": title})
 
 

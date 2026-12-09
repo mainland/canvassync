@@ -18,7 +18,10 @@ from .course import (
     CanvasCourse,
     ConfigDict,
     ModuleAssignmentOverrideConfig,
+    edit_canvas_object,
     html_equiv,
+    is_preview,
+    report_change,
 )
 from .markdown import (
     TextSource,
@@ -204,6 +207,12 @@ class CanvasSync(CanvasCourse):
             force_sync: Whether to synchronize module items of modules that set
                 `sync` to false, and subitems of items that set it to false.
         """
+        if self.dry_run:
+            self._preview_files.clear()
+            self._preview_pages.clear()
+            self._preview_quizzes.clear()
+            self._next_preview_id = -1
+
         self.sync_syllabus(self.course)
 
         course_modules = self.course.get_modules()
@@ -214,9 +223,12 @@ class CanvasSync(CanvasCourse):
             if len(list(course_modules)) > idx:
                 course_module = course_modules[idx]
             else:
-                course_module = self.course.create_module(
-                    module={"name": module["name"], "position": idx}
-                )
+                attrs = {"name": module["name"], "position": idx}
+                if self.dry_run:
+                    report_change(f"create module '{module['name']}'")
+                    course_module = self.preview_object(Module, attrs)
+                else:
+                    course_module = self.course.create_module(module=attrs)
 
             self.sync_module(
                 module,
@@ -241,7 +253,10 @@ class CanvasSync(CanvasCourse):
                 course.syllabus_body, html
             ):
                 logger.debug("Updating course syllabus")
-                course.update(course={"syllabus_body": html})
+                if self.dry_run:
+                    report_change("update course syllabus")
+                else:
+                    course.update(course={"syllabus_body": html})
 
     def normalize_module_assignment_override(
         self, override: ModuleAssignmentOverrideConfig
@@ -503,9 +518,11 @@ class CanvasSync(CanvasCourse):
         module_attrs = {"name": module["name"]}
         if force_sync or module.get("sync", True):
             module_attrs["published"] = module.get("published", False)
-        course_module.edit(module=module_attrs)
+        edit_canvas_object(course_module, "module", module_attrs, self.dry_run)
 
-        sync_date_attrs(module, course_module, "module", ["unlock_at"])
+        sync_date_attrs(
+            module, course_module, "module", ["unlock_at"], self.dry_run
+        )
 
         self.sync_module_assignment_overrides(module, course_module)
 
@@ -516,7 +533,11 @@ class CanvasSync(CanvasCourse):
             return
 
         # Get all course module items
-        course_module_items = list(course_module.get_module_items())
+        course_module_items = (
+            []
+            if is_preview(course_module)
+            else list(course_module.get_module_items())
+        )
 
         # Flatten module items
         module_items = flatten_items(
@@ -549,8 +570,13 @@ class CanvasSync(CanvasCourse):
                     logger.debug(
                         "Cannot synchronize, deleting and re-creating"
                     )
-                    course_module_item.delete()
+                    self.delete_canvas_object(course_module_item)
+                    if self.dry_run:
+                        course_module_items.remove(course_module_item)
                     create = True
+                elif self.dry_run:
+                    course_module_items.remove(course_module_item)
+                    course_module_items.insert(idx, course_module_item)
 
             if create:
                 course_module_item = self.create_module_item(
@@ -562,11 +588,12 @@ class CanvasSync(CanvasCourse):
                 # course_module_items = list(course_module.get_module_items())
 
         # Delete extra course items
-        course_module_items = list(course_module.get_module_items())
+        if not self.dry_run:
+            course_module_items = list(course_module.get_module_items())
 
         for course_module_item in course_module_items[len(module_items) :]:
             logger.debug("Deleting extra item: %s", course_module_item)
-            course_module_item.delete()
+            self.delete_canvas_object(course_module_item)
 
     def create_module_item(
         self, course_module: Module, item: ModuleItemConfig, idx: int
@@ -639,11 +666,18 @@ class CanvasSync(CanvasCourse):
         else:
             raise ValueError(f"Can't create item type {the_type:}")
 
-        course_item = course_module.create_module_item(module_item=attrs)
+        if self.dry_run:
+            report_change(f"create {the_type} module item '{title}'")
+            course_item = self.preview_object(ModuleItem, attrs)
+        else:
+            course_item = course_module.create_module_item(module_item=attrs)
 
         # We must set the published flag after item creation
-        course_item.edit(
-            module_item={"published": item.get("published", False)}
+        edit_canvas_object(
+            course_item,
+            "module_item",
+            {"published": item.get("published", False)},
+            self.dry_run,
         )
 
         if the_type == "Page":
@@ -757,7 +791,7 @@ class CanvasSync(CanvasCourse):
         if the_type != "File":
             attrs["published"] = item.get("published", False)
 
-        course_item.edit(module_item=attrs)
+        edit_canvas_object(course_item, "module_item", attrs, self.dry_run)
 
         if the_type == "Page":
             self.sync_page_publish_at(page, item)
@@ -782,7 +816,9 @@ class CanvasSync(CanvasCourse):
         """
         if (publish_at_config := get_page_publish_at(item)) is not None:
             publish_at = parse_datetime(publish_at_config).isoformat()
-            page = page.edit(wiki_page={"publish_at": publish_at})
+            page = edit_canvas_object(
+                page, "wiki_page", {"publish_at": publish_at}, self.dry_run
+            )
 
         return page
 
@@ -824,22 +860,32 @@ class CanvasSync(CanvasCourse):
             assignment.description is None
             or not html_equiv(assignment.description, html)
         ):
-            assignment.edit(assignment={"description": html})
+            edit_canvas_object(
+                assignment, "assignment", {"description": html}, self.dry_run
+            )
 
         sync_date_attrs(
             item,
             assignment,
             "assignment",
             ["due_at", "lock_at", "unlock_at"],
+            self.dry_run,
         )
 
         for attr in ["points_possible"]:
             if attr in item and getattr(assignment, attr, None) != item[attr]:
-                assignment.edit(assignment={attr: item[attr]})
+                edit_canvas_object(
+                    assignment, "assignment", {attr: item[attr]}, self.dry_run
+                )
 
         published = item.get("published", False)
         if getattr(assignment, "published", None) != published:
-            assignment.edit(assignment={"published": published})
+            edit_canvas_object(
+                assignment,
+                "assignment",
+                {"published": published},
+                self.dry_run,
+            )
 
         return assignment
 
@@ -849,6 +895,7 @@ def sync_date_attrs(
     obj: Any,
     key: str,
     attrs: list[str],
+    dry_run: bool = False,
 ) -> None:
     """Synchronize date attributes for a Canvas object.
 
@@ -857,6 +904,7 @@ def sync_date_attrs(
         obj: Canvas object with date attributes.
         key: Canvas API payload key to pass to ``obj.edit``.
         attrs: List of date attribute names.
+        dry_run: Report changes without writing to Canvas.
 
     """
     for date_attr in attrs:
@@ -865,4 +913,6 @@ def sync_date_attrs(
             current = getattr(obj, date_attr, None)
 
             if not current or dt != dateutil.parser.isoparse(current):
-                obj.edit(**{key: {date_attr: dt.isoformat()}})
+                edit_canvas_object(
+                    obj, key, {date_attr: dt.isoformat()}, dry_run
+                )
