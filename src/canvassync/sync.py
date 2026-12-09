@@ -1,3 +1,5 @@
+"""Synchronize a Canvas course with its description in a configuration file."""
+
 import datetime
 import logging
 import re
@@ -35,23 +37,42 @@ type ModuleItemConfig = dict[str, Any]
 
 
 def normalize_html(html: str) -> str:
+    """Normalize HTML so that equivalent documents compare equal.
+
+    Args:
+        html: The HTML text to normalize.
+
+    Returns:
+        The HTML, parsed and pretty-printed.
+    """
     soup = BeautifulSoup(html, "lxml")
 
     return soup.prettify()
 
 
 def html_equiv(a: str, b: str) -> bool:
+    """Test whether two HTML texts are equivalent after normalization.
+
+    Args:
+        a: The first HTML text.
+        b: The second HTML text.
+
+    Returns:
+        True if both texts have the same normalized form.
+    """
     return normalize_html(a) == normalize_html(b)
 
 
 def parse_datetime(date: str) -> datetime.datetime:
-    """Parse a string date/time using local time zone.
+    """Parse a date and time in the local time zone.
+
+    Fields that the text omits come from midnight today in the local time zone.
 
     Args:
-        date (str): A date to parse
+        date: The text to parse.
 
     Returns:
-        datetime.datetime: Parse datetime object
+        The parsed date and time.
     """
     default_date = datetime.datetime.combine(
         datetime.datetime.now(),
@@ -66,16 +87,16 @@ def make_filter(
 ) -> Callable[[str], bool] | None:
     """Create a string filter predicate.
 
-    The returned predicate returns true for any string that matches any of the
-    specified keywords or regular expressions.
+    The predicate returns true for any string in which any of the keywords or
+    regular expressions occurs.
 
     Args:
-        keywords (Optional[List[str]]): Keywords to match.
-        regexps (Optional[List[str]], optional): Regular expressions to match. Defaults to None.
+        keywords: Keywords to match literally.
+        regexps: Regular expressions to match. Defaults to none.
 
     Returns:
-        Optional[Callable[[str], bool]]: Returns a filter or None if no
-          keywords or regular expressions were specified.
+        The predicate, or None if neither keywords nor regular expressions were
+        given.
     """
     if keywords is None:
         keywords = []
@@ -95,7 +116,19 @@ def make_filter(
 def flatten_items(
     items: list[ModuleItemConfig], indent: int = 0
 ) -> list[ModuleItemConfig]:
-    """Flatten nested module items"""
+    """Flatten nested module items.
+
+    Each item gains an `indent` key that holds its nesting depth, and it loses
+    its `items` key. The items are modified in place.
+
+    Args:
+        items: The module items, whose entries may nest further items under an
+            `items` key.
+        indent: The nesting depth of `items`.
+
+    Returns:
+        The items and all their descendants in document order.
+    """
     result: list[ModuleItemConfig] = []
 
     for item in items:
@@ -116,6 +149,15 @@ ItemType = Literal["Page", "ExternalUrl", "SubHeader", "File", "Assignment"]
 
 
 def item_type(item: ModuleItemConfig) -> ItemType:
+    """Determine the Canvas module item type of an item.
+
+    Args:
+        item: The configuration of a module item.
+
+    Returns:
+        The Canvas type that the keys of `item` select. An item without any of
+        the keys that select a type is a sub-header.
+    """
     if "page" in item:
         return "Page"
 
@@ -135,6 +177,15 @@ def item_type(item: ModuleItemConfig) -> ItemType:
 
 
 def get_page_source(item: ModuleItemConfig) -> TextSource:
+    """Get the source of a page item.
+
+    Args:
+        item: The configuration of a module item of type `Page`.
+
+    Returns:
+        The path to the page's Markdown file if the item has a `page` key, and
+        otherwise the Markdown text in its `page_contents` key.
+    """
     assert item_type(item) == "Page"
 
     if "page" in item:
@@ -144,13 +195,24 @@ def get_page_source(item: ModuleItemConfig) -> TextSource:
 
 
 class CanvasSync:
-    config: ConfigDict
-    """Canvas sync configuration"""
+    """A course on Canvas and the configuration that describes it.
 
+    Attributes:
+        config: The course configuration.
+        root: The directory that relative paths in the configuration refer to.
+    """
+
+    config: ConfigDict
     root: Path
-    """Root path"""
 
     def __init__(self, config_path: Path, root: Path | None = None) -> None:
+        """Read a course configuration.
+
+        Args:
+            config_path: The path to the YAML configuration file.
+            root: The directory that relative paths in the configuration refer
+                to. Defaults to the directory of the configuration file.
+        """
         with config_path.open("r", encoding="utf8") as f:
             self.config = yaml.safe_load(f)
 
@@ -161,27 +223,35 @@ class CanvasSync:
 
     @property
     def api_url(self) -> str:
-        """Canvas API URL"""
+        """The Canvas API URL."""
         return cast(str, self.config["api_url"])
 
     @property
     def api_key(self) -> str:
-        """Canvas API key"""
+        """The Canvas API key."""
         return cast(str, self.config["api_key"])
 
     @property
     def course_sis(self) -> str:
-        """Course SIS"""
+        """The SIS identifier of the course."""
         return cast(str, self.config["course_sis"])
 
     @cached_property
     def canvas(self) -> Canvas:
-        """Canvas API object"""
+        """The Canvas API object.
+
+        Returns:
+            The API object for the configured URL and key.
+        """
         return Canvas(self.api_url, self.api_key)
 
     @cached_property
     def course(self) -> Course:
-        """Canvas course"""
+        """The Canvas course, with its syllabus.
+
+        Returns:
+            The course that the configuration names.
+        """
         kwargs = {"include[]": "syllabus_body"}
 
         return self.canvas.get_course(
@@ -189,6 +259,14 @@ class CanvasSync:
         )
 
     def get_assignment(self, name: str) -> Assignment | None:
+        """Find an assignment by name.
+
+        Args:
+            name: The name of the assignment.
+
+        Returns:
+            The first assignment with that name, or None if there is none.
+        """
         assignments = self.course.get_assignments()
 
         for assignment in assignments:
@@ -198,6 +276,14 @@ class CanvasSync:
         return None
 
     def get_folder(self, folderpath: str) -> Folder | None:
+        """Find a folder by name.
+
+        Args:
+            folderpath: The name of the folder.
+
+        Returns:
+            The first folder with that name, or None if there is none.
+        """
         for folder in self.course.get_folders():
             if folder.name == folderpath:
                 return folder
@@ -207,6 +293,17 @@ class CanvasSync:
     def get_file(
         self, filename: str, parent_folder_path: str | None = None
     ) -> File | None:
+        """Find a file by name.
+
+        Args:
+            filename: The name of the file.
+            parent_folder_path: The name of the folder that must hold the file.
+                Defaults to any folder.
+
+        Returns:
+            The first matching file, or None if there is none or the folder
+            does not exist.
+        """
         folder: Folder | None = None
 
         if parent_folder_path is not None:
@@ -234,12 +331,16 @@ class CanvasSync:
         return the existing File object.
 
         Args:
-            filepath (Path): Path to file. check_contents (bool, optional):
-            Always check file contents. Defaults to False.
+            filepath: The path to the file.
+            check_contents: Compare the contents of the file with the file on
+                Canvas, instead of comparing modification times.
 
         Returns:
-            Tuple[bool, File]: flag indicating if file was uploaded and File
-            object.
+            A flag that is true if the file was uploaded, and the File object.
+
+        Raises:
+            FileNotFoundError: If the file does not exist.
+            ValueError: If the upload fails.
         """
         # Bail if the file doesn't exist
         if not filepath.exists():
@@ -291,9 +392,28 @@ class CanvasSync:
             raise ValueError(f"Could not upload {filepath:}")
 
     def get_page(self, id_or_url: str) -> Page:
+        """Get a page.
+
+        Args:
+            id_or_url: The identifier or URL slug of the page.
+
+        Returns:
+            The page.
+        """
         return self.course.get_page(id_or_url)
 
     def get_page_by_title(self, title: str) -> Page | None:
+        """Find a page by title.
+
+        Args:
+            title: The search term for the title of the page.
+
+        Returns:
+            The page, or None if no page matches.
+
+        Raises:
+            ValueError: If more than one page matches.
+        """
         pages = list(self.course.get_pages(search_term=title))
         if len(pages) == 0:
             return None
@@ -303,6 +423,15 @@ class CanvasSync:
             raise ValueError(f"Multiple pages match '{title:}'")
 
     def update_page_by_title(self, title: str, html: str) -> Page:
+        """Create a page, or update it if its body differs.
+
+        Args:
+            title: The title of the page.
+            html: The new body of the page.
+
+        Returns:
+            The page.
+        """
         page = self.get_page_by_title(title)
         if page is None:
             logger.debug("Creating page '%s'", title)
@@ -319,7 +448,16 @@ class CanvasSync:
     def render_template(
         self, source: TextSource, template_vars: ConfigDict | None = None
     ) -> str:
-        """Render a template using Jinja"""
+        """Render a template using Jinja.
+
+        Args:
+            source: The template text, or the path to a template file relative
+                to the root.
+            template_vars: Variables to add to those in the configuration.
+
+        Returns:
+            The rendered text.
+        """
         if isinstance(source, Path):
             with open(self.root / source, encoding="utf8") as f:
                 text = f.read()
@@ -343,6 +481,14 @@ class CanvasSync:
         return template.render(site=self.config.get("data", None))
 
     def canvas_link(self, value: str) -> str:
+        """Find the URL of a page, for use as a template filter.
+
+        Args:
+            value: The title of the page.
+
+        Returns:
+            The URL of the page, or an empty string if there is no such page.
+        """
         page = self.get_page_by_title(value)
         if page is None:
             return ""
@@ -352,7 +498,19 @@ class CanvasSync:
     def render_markdown(
         self, source: TextSource, template_vars: ConfigDict | None = None
     ) -> str:
-        """Render Markdown (using pandoc)"""
+        """Render Markdown to HTML using Jinja and pandoc.
+
+        The images that the Markdown refers to are uploaded to Canvas, and the
+        HTML refers to the uploaded files.
+
+        Args:
+            source: The Markdown text, or the path to a Markdown file. Images
+                require a path.
+            template_vars: Variables for the Jinja template.
+
+        Returns:
+            The HTML.
+        """
         jinja_text = self.render_template(source, template_vars)
 
         # Render using pandoc
@@ -381,7 +539,12 @@ class CanvasSync:
         return soup.prettify()
 
     def sync(self, limits: list[str] | None = None) -> None:
-        """Synchronize course"""
+        """Synchronize the course.
+
+        Args:
+            limits: Keywords that select the modules to synchronize. Defaults
+                to all modules.
+        """
         self.sync_syllabus(self.course)
 
         course_modules = self.course.get_modules()
@@ -397,7 +560,11 @@ class CanvasSync:
             self.sync_module(module, course_module, pred=make_filter(limits))
 
     def sync_syllabus(self, course: Course) -> None:
-        """Synchronize course syllabus"""
+        """Synchronize the course syllabus.
+
+        Args:
+            course: The course to update.
+        """
         if "syllabus" in self.config:
             logger.debug("Rendering syllabus")
 
@@ -410,15 +577,15 @@ class CanvasSync:
     def find_module_item(
         self, item: ModuleItemConfig, idx: int, module_items: list[ModuleItem]
     ) -> ModuleItem | None:
-        """Find a module item corresponding to an item dictionary.
+        """Find the module item that corresponds to an item.
 
         Args:
-            item (Any): An item dictionary.
-            idx (int): Item index.
-            module_items (List[ModuleItem]): All module items.
+            item: The configuration of the item.
+            idx: The index of the item in its module.
+            module_items: The items of the module on Canvas.
 
         Returns:
-            Optional[ModuleItem]: _description_
+            The module item, or None if there is no match.
         """
         if len(module_items) > idx and module_items[idx].type == item_type(
             item
@@ -451,6 +618,17 @@ class CanvasSync:
         course_module: Module,
         pred: Callable[[str], bool] | None = None,
     ) -> None:
+        """Synchronize a module and its items.
+
+        Items on Canvas beyond those in the configuration are deleted.
+
+        Args:
+            module: The configuration of the module.
+            course_module: The module on Canvas.
+            pred: A predicate on module names. The module is skipped if the
+                predicate rejects its name. Defaults to synchronizing every
+                module.
+        """
         if pred is not None and not pred(course_module.name):
             return
 
@@ -497,6 +675,19 @@ class CanvasSync:
     def create_module_item(
         self, course_module: Module, item: ModuleItemConfig, idx: int
     ) -> ModuleItem:
+        """Create a module item.
+
+        Args:
+            course_module: The module that receives the item.
+            item: The configuration of the item.
+            idx: The index of the item in the module.
+
+        Returns:
+            The new module item.
+
+        Raises:
+            ValueError: If the type of the item cannot be created.
+        """
         the_type = item_type(item)
 
         logger.debug(
@@ -578,6 +769,18 @@ class CanvasSync:
         idx: int,
         course_item: ModuleItem,
     ) -> None:
+        """Synchronize a module item with its configuration.
+
+        Args:
+            course_module: The module that holds the item.
+            item: The configuration of the item.
+            idx: The index of the item in the module.
+            course_item: The module item on Canvas.
+
+        Raises:
+            ValueError: If the type of the item differs from that of the module
+                item, or is not one that can be synchronized.
+        """
         the_type = item_type(item)
 
         logger.debug(

@@ -1,3 +1,5 @@
+"""Command-line interface for synchronizing a course with Canvas."""
+
 import argparse
 import logging
 import re
@@ -16,19 +18,48 @@ logger = logging.getLogger(__name__)
 
 
 class Command(ABC):
+    """A command-line program with a common set of options.
+
+    Attributes:
+        description: The description that the help message shows.
+    """
+
     description: str
-    """Command line description"""
 
     def __init__(self, description: str) -> None:
+        """Create a command.
+
+        Args:
+            description: The description that the help message shows.
+        """
         self.description = description
 
     @abstractmethod
-    def add_arguments(self, parser: ArgumentParser) -> None: ...
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        """Add the arguments of the command to a parser.
+
+        Args:
+            parser: The parser to add to.
+        """
 
     @abstractmethod
-    def handle(self, parser: ArgumentParser, args: Namespace) -> int: ...
+    def handle(self, parser: ArgumentParser, args: Namespace) -> int:
+        """Run the command.
+
+        Args:
+            parser: The parser that produced `args`.
+            args: The parsed arguments.
+
+        Returns:
+            The exit status.
+        """
 
     def run(self) -> int:
+        """Parse the command line and run the command.
+
+        Returns:
+            The exit status.
+        """
         parser = ArgumentParser(
             description=self.description,
             formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -83,13 +114,24 @@ class Command(ABC):
 
 
 class SyncCommand(Command):
+    """The command that synchronizes a course with Canvas.
+
+    Attributes:
+        sync_obj: The course to operate on, set when the command runs.
+    """
+
     sync_obj: CanvasSync
-    """Sync"""
 
     def __init__(self) -> None:
+        """Create the command."""
         super().__init__(description="Synchronize with Canvas")
 
     def add_arguments(self, parser: ArgumentParser) -> None:
+        """Add the options and subcommands.
+
+        Args:
+            parser: The parser to add to.
+        """
         parser.add_argument("--config", type=Path, required=True)
         parser.add_argument("--root", type=Path)
 
@@ -148,6 +190,15 @@ class SyncCommand(Command):
         roster_parser.set_defaults(func=self.roster)
 
     def handle(self, parser: ArgumentParser, args: Namespace) -> int:
+        """Run the selected subcommand.
+
+        Args:
+            parser: The parser that produced `args`.
+            args: The parsed arguments.
+
+        Returns:
+            0 on success and -1 if the subcommand failed.
+        """
         if not hasattr(args, "func"):
             parser.error("Command not specified")
 
@@ -165,6 +216,11 @@ class SyncCommand(Command):
             return -1
 
     def dump(self, args: Namespace) -> None:
+        """Dump the configuration and the modules on Canvas.
+
+        Args:
+            args: The parsed arguments.
+        """
         print(self.sync_obj.config)
         print(yaml.dump(self.sync_obj.config))
 
@@ -180,9 +236,19 @@ class SyncCommand(Command):
                     page.edit(wiki_page={"body": "<p>Boop!</p>"})
 
     def sync(self, args: Namespace) -> None:
+        """Synchronize the course.
+
+        Args:
+            args: The parsed arguments.
+        """
         self.sync_obj.sync(limits=args.limit)
 
     def render(self, args: Namespace) -> None:
+        """Render a Markdown file to HTML.
+
+        Args:
+            args: The parsed arguments.
+        """
         rendered = self.sync_obj.render_markdown(args.path)
 
         if args.output:
@@ -192,6 +258,11 @@ class SyncCommand(Command):
             print(rendered)
 
     def courses(self, args: Namespace) -> None:
+        """List the courses of the user.
+
+        Args:
+            args: The parsed arguments.
+        """
         courses = self.sync_obj.canvas.get_courses()
 
         for course in courses:
@@ -200,6 +271,11 @@ class SyncCommand(Command):
             )
 
     def roster(self, args: Namespace) -> None:
+        """Print the roster of the course.
+
+        Args:
+            args: The parsed arguments.
+        """
         enrollments = self.sync_obj.course.get_enrollments()
 
         students = [
@@ -258,5 +334,10 @@ class SyncCommand(Command):
 
 
 def sync() -> int:
+    """Synchronize a course with Canvas.
+
+    Returns:
+        The exit status.
+    """
     command = SyncCommand()
     return command.run()
