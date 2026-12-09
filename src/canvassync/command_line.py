@@ -12,6 +12,8 @@ from rich import print
 
 from .sync import CanvasSync
 
+logger = logging.getLogger(__name__)
+
 
 class Command(ABC):
     description: str
@@ -159,7 +161,7 @@ class SyncCommand(Command):
             args.func(args)
             return 0
         except Exception:
-            logging.exception("Error")
+            logger.exception("Error")
             return -1
 
     def dump(self, args: Namespace) -> None:

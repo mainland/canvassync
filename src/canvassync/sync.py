@@ -22,6 +22,8 @@ from canvasapi.page import Page
 from jinja2 import Environment, FileSystemLoader
 from rich import print
 
+logger = logging.getLogger(__name__)
+
 type TextSource = Path | str
 """A text source. Either a path to a file or a raw string."""
 
@@ -254,7 +256,7 @@ class CanvasSync:
         # If so, check if file has been modified
         if file is not None:
             if check_contents:
-                logging.debug("Getting file contents")
+                logger.debug("Getting file contents")
                 old_contents = file.get_contents(binary=True)
 
                 with filepath.open("rb") as f:
@@ -262,24 +264,24 @@ class CanvasSync:
 
                 # Contents differ. Delete the old file and force an upload.
                 if new_contents != old_contents:
-                    logging.debug("File contents differ")
+                    logger.debug("File contents differ")
                     file = None
                 else:
-                    logging.debug("File contents identical")
+                    logger.debug("File contents identical")
             else:
                 modified = datetime.datetime.fromtimestamp(
                     filepath.stat().st_mtime, tz=datetime.UTC
                 )
 
                 if modified > file.modified_at_date:
-                    logging.debug("File modified")
+                    logger.debug("File modified")
                     file = None
 
         if file is not None:
             return False, file
 
         if file is None:
-            logging.debug("Uploading '%s'", str(filepath))
+            logger.debug("Uploading '%s'", str(filepath))
             success, response = self.course.upload(
                 filepath, parent_folder_path=parent_folder_path
             )
@@ -303,13 +305,13 @@ class CanvasSync:
     def update_page_by_title(self, title: str, html: str) -> Page:
         page = self.get_page_by_title(title)
         if page is None:
-            logging.debug("Creating page '%s'", title)
+            logger.debug("Creating page '%s'", title)
             return self.course.create_page(
                 wiki_page={"title": title, "body": html}
             )
 
         if page.body is None or not html_equiv(html, page.body):
-            logging.debug("Updating page '%s'", title)
+            logger.debug("Updating page '%s'", title)
             page.edit(wiki_page={"body": html})
 
         return page
@@ -397,12 +399,12 @@ class CanvasSync:
     def sync_syllabus(self, course: Course) -> None:
         """Synchronize course syllabus"""
         if "syllabus" in self.config:
-            logging.debug("Rendering syllabus")
+            logger.debug("Rendering syllabus")
 
             html = self.render_markdown(Path(self.config["syllabus"]))
 
             if not html_equiv(course.syllabus_body, html):
-                logging.debug("Updating course syllabus")
+                logger.debug("Updating course syllabus")
                 course.update(course={"syllabus_body": html})
 
     def find_module_item(
@@ -452,7 +454,7 @@ class CanvasSync:
         if pred is not None and not pred(course_module.name):
             return
 
-        logging.debug("Synchronizing module '%s'", module["name"])
+        logger.debug("Synchronizing module '%s'", module["name"])
         course_module.edit(
             module={
                 "name": module["name"],
@@ -468,20 +470,20 @@ class CanvasSync:
 
         # Sync module items
         for idx, item in enumerate(module_items):
-            logging.debug("Looking for %s", item["title"])
+            logger.debug("Looking for %s", item["title"])
             course_module_item = self.find_module_item(
                 item, idx, course_module_items
             )
 
             if course_module_item is None:
-                logging.debug("Not found, creating")
+                logger.debug("Not found, creating")
                 course_module_item = self.create_module_item(
                     course_module, item, idx
                 )
                 course_module_items.insert(idx, course_module_item)
                 # course_module_items = list(course_module.get_module_items())
             else:
-                logging.debug("Found %s", course_module_item.title)
+                logger.debug("Found %s", course_module_item.title)
 
             self.sync_module_item(course_module, item, idx, course_module_item)
 
@@ -489,7 +491,7 @@ class CanvasSync:
         course_module_items = list(course_module.get_module_items())
 
         for course_module_item in course_module_items[len(module_items) :]:
-            logging.debug("Deleting extra item: %s", course_module_item)
+            logger.debug("Deleting extra item: %s", course_module_item)
             course_module_item.delete()
 
     def create_module_item(
@@ -497,7 +499,7 @@ class CanvasSync:
     ) -> ModuleItem:
         the_type = item_type(item)
 
-        logging.debug(
+        logger.debug(
             "Creating module item (%s) '%s' at index %d",
             the_type,
             item["title"],
@@ -578,7 +580,7 @@ class CanvasSync:
     ) -> None:
         the_type = item_type(item)
 
-        logging.debug(
+        logger.debug(
             "Synchronizing '%s' (%s) with '%s' (%s)",
             item["title"],
             the_type,
@@ -650,7 +652,7 @@ class CanvasSync:
         else:
             raise ValueError(f"Can't handle item type {the_type:}")
 
-        logging.debug("Updating %s '%s'", course_item.type, item["title"])
+        logger.debug("Updating %s '%s'", course_item.type, item["title"])
         if "assignment" in item:
             title = item["assignment"]
         else:
