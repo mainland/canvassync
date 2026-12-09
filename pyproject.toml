@@ -1,10 +1,14 @@
+[build-system]
+requires = ["setuptools>=80", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "canvassync"
 description = "Synchronize files with Canvas"
 authors = [
     {name = "Geoffrey Mainland", email = "mainland@drexel.edu"},
 ]
-version = "0.1"
+dynamic = ["version"]
 requires-python = ">=3.12"
 dependencies = [
     "BeautifulSoup4",
@@ -19,8 +23,124 @@ dependencies = [
     "rich",
 ]
 
+[project.scripts]
+canvas-sync = "canvassync.command_line:sync"
+
+[dependency-groups]
+test = [
+    "pytest==9.2.0",
+]
+dev = [
+    {include-group = "test"},
+    "mypy==2.4.1",
+    "pandas-stubs",
+    "pip-audit==2.10.1",
+    "pre-commit==4.7.0",
+    "pydoclint==0.12.0",
+    "ruff==0.17.6",
+    "tox==4.68.1",
+    "tox-uv==1.38.0",
+    "types-PyYAML",
+    "types-python-dateutil",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[project.scripts]
-canvas-sync = "canvassync.command_line:sync"
+[tool.setuptools.package-data]
+canvassync = ["py.typed"]
+
+[tool.setuptools_scm]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { git = { commit = true, tags = true } },
+]
+
+[tool.ruff]
+line-length = 79
+
+[tool.ruff.lint]
+extend-select = [
+  "UP",   # pyupgrade
+  "E501", # line too long
+  "E",    # pycodestyle
+  "F",    # Pyflakes
+  "B",    # flake8-bugbear
+  "SIM",  # flake8-simplify
+  "I",    # isort
+  "C4",   # flake8-comprehensions
+  "PT",   # flake8-pytest-style
+  "RUF",  # Ruff-specific rules
+  "D",    # pydocstyle
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test names describe the behavior under test.
+"tests/**" = ["D1"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+files = ["src", "tests"]
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "canvasapi.*",
+    "pypandoc.*",
+    "tzlocal.*",
+    "bs4.*",
+]
+ignore_missing_imports = true
+
+[tool.pydoclint]
+style = "google"
+skip-checking-short-docstrings = false
+allow-init-docstring = true
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["--strict-config", "--strict-markers", "-ra"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.tox]
+requires = ["tox>=4.68", "tox-uv>=1.38"]
+env_list = ["py312", "py313", "lint"]
+
+[tool.tox.env_run_base]
+description = "Run the tests"
+dependency_groups = ["test"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
+
+[tool.tox.env.lint]
+description = "Run the pre-commit hooks"
+runner = "uv-venv-lock-runner"
+env_dir = "{tox_root}/.venv"
+dependency_groups = ["dev"]
+commands = [["pre-commit", "run", "--all-files", "--show-diff-on-failure"]]
+
+[tool.rumdl]
+line-length = 79
+
+[tool.rumdl.MD013]
+code-blocks = false
+reflow = true
+reflow-mode = "normalize"
