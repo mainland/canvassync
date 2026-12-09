@@ -9,3 +9,6 @@ __pycache__
 htmlcov
 build
 dist
+
+# Local configuration, which may hold a Canvas API key.
+/config.yaml
