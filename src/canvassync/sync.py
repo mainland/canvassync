@@ -25,13 +25,16 @@ from rich import print
 TextSource: TypeAlias = Path | str
 """A text source. Either a path to a file or a raw string."""
 
+
 def normalize_html(html: str) -> str:
-    soup = BeautifulSoup(html, 'lxml')
+    soup = BeautifulSoup(html, "lxml")
 
     return soup.prettify()
 
+
 def html_equiv(a: str, b: str) -> bool:
     return normalize_html(a) == normalize_html(b)
+
 
 def parse_datetime(date: str) -> datetime.datetime:
     """Parse a string date/time using local time zone.
@@ -42,12 +45,17 @@ def parse_datetime(date: str) -> datetime.datetime:
     Returns:
         datetime.datetime: Parse datetime object
     """
-    default_date = datetime.datetime.combine(datetime.datetime.now(),
-                                             datetime.time(0, tzinfo=tzlocal.get_localzone()))
+    default_date = datetime.datetime.combine(
+        datetime.datetime.now(),
+        datetime.time(0, tzinfo=tzlocal.get_localzone()),
+    )
 
     return dateutil.parser.parse(date, default=default_date)
 
-def make_filter(keywords: Optional[List[str]], regexps: Optional[List[str]]=None) -> Optional[Callable[[str], bool]]:
+
+def make_filter(
+    keywords: Optional[List[str]], regexps: Optional[List[str]] = None
+) -> Optional[Callable[[str], bool]]:
     """Create a string filter predicate.
 
     The returned predicate returns true for any string that matches any of the
@@ -73,24 +81,26 @@ def make_filter(keywords: Optional[List[str]], regexps: Optional[List[str]]=None
     regexp = "|".join([re.escape(k) for k in keywords] + regexps)
     pat = re.compile(regexp)
 
-    return lambda s : bool(pat.search(s))
+    return lambda s: bool(pat.search(s))
 
-def flatten_items(items: List[dict], indent: int=0) -> List[dict]:
+
+def flatten_items(items: List[dict], indent: int = 0) -> List[dict]:
     """Flatten nested module items"""
     result: List[dict] = []
 
     for item in items:
-        item['indent'] = indent
+        item["indent"] = indent
 
         subitems = []
-        if 'items' in item:
-            subitems = flatten_items(item['items'], indent=indent+1)
-            del item['items']
+        if "items" in item:
+            subitems = flatten_items(item["items"], indent=indent + 1)
+            del item["items"]
 
         result.append(item)
         result += subitems
 
     return result
+
 
 def item_type(item: dict) -> str:
     if "page" in item:
@@ -110,13 +120,15 @@ def item_type(item: dict) -> str:
 
     return "SubHeader"
 
+
 def get_page_source(item: dict) -> TextSource:
     assert item_type(item) == "Page"
 
-    if 'page' in item:
-        return Path(item['page'])
+    if "page" in item:
+        return Path(item["page"])
     else:
-        return item['page_contents']
+        return item["page_contents"]
+
 
 class CanvasSync:
     config: dict
@@ -125,7 +137,7 @@ class CanvasSync:
     root: Path
     """Root path"""
 
-    def __init__(self, config_path: Path, root: Optional[Path]=None):
+    def __init__(self, config_path: Path, root: Optional[Path] = None):
         with config_path.open("r", encoding="utf8") as f:
             self.config = yaml.safe_load(f)
 
@@ -137,17 +149,17 @@ class CanvasSync:
     @property
     def api_url(self) -> str:
         """Canvas API URL"""
-        return self.config['api_url']
+        return self.config["api_url"]
 
     @property
     def api_key(self) -> str:
         """Canvas API key"""
-        return self.config['api_key']
+        return self.config["api_key"]
 
     @property
     def course_sis(self) -> str:
         """Course SIS"""
-        return self.config['course_sis']
+        return self.config["course_sis"]
 
     @cached_property
     def canvas(self) -> Canvas:
@@ -157,11 +169,11 @@ class CanvasSync:
     @cached_property
     def course(self):
         """Canvas course"""
-        kwargs = { "include[]": "syllabus_body" }
+        kwargs = {"include[]": "syllabus_body"}
 
-        return self.canvas.get_course(self.course_sis,
-                                      use_sis_id=True,
-                                      **kwargs)
+        return self.canvas.get_course(
+            self.course_sis, use_sis_id=True, **kwargs
+        )
 
     def get_assignment(self, name: str) -> Optional[Assignment]:
         assignments = self.course.get_assignments()
@@ -179,7 +191,9 @@ class CanvasSync:
 
         return None
 
-    def get_file(self, filename: str, parent_folder_path: Optional[str] = None) -> Optional[File]:
+    def get_file(
+        self, filename: str, parent_folder_path: Optional[str] = None
+    ) -> Optional[File]:
         folder: Optional[Folder] = None
 
         if parent_folder_path is not None:
@@ -198,7 +212,9 @@ class CanvasSync:
 
         return None
 
-    def upload_file(self, filepath: Path, check_contents: bool = False) -> Tuple[bool, File]:
+    def upload_file(
+        self, filepath: Path, check_contents: bool = False
+    ) -> Tuple[bool, File]:
         """Upload a file.
 
         If the file already exists on Canvas and does not need to be updated,
@@ -220,7 +236,9 @@ class CanvasSync:
         parent_folder_path: str = str(filepath.relative_to(self.root).parent)
 
         # See if a file by this name exists
-        file: Optional[File] = self.get_file(filepath.name, parent_folder_path=parent_folder_path)
+        file: Optional[File] = self.get_file(
+            filepath.name, parent_folder_path=parent_folder_path
+        )
 
         # If so, check if file has been modified
         if file is not None:
@@ -228,7 +246,7 @@ class CanvasSync:
                 logging.debug("Getting file contents")
                 old_contents = file.get_contents(binary=True)
 
-                with filepath.open('rb') as f:
+                with filepath.open("rb") as f:
                     new_contents = f.read()
 
                 # Contents differ. Delete the old file and force an upload.
@@ -238,7 +256,9 @@ class CanvasSync:
                 else:
                     logging.debug("File contents identical")
             else:
-                modified = datetime.datetime.fromtimestamp(filepath.stat().st_mtime, tz=datetime.timezone.utc)
+                modified = datetime.datetime.fromtimestamp(
+                    filepath.stat().st_mtime, tz=datetime.timezone.utc
+                )
 
                 if modified > file.modified_at_date:
                     logging.debug("File modified")
@@ -249,9 +269,11 @@ class CanvasSync:
 
         if file is None:
             logging.debug("Uploading '%s'", str(filepath))
-            success, response = self.course.upload(filepath, parent_folder_path=parent_folder_path)
+            success, response = self.course.upload(
+                filepath, parent_folder_path=parent_folder_path
+            )
             if success:
-                return True, self.canvas.get_file(response['id'])
+                return True, self.canvas.get_file(response["id"])
 
             raise ValueError(f"Could not upload {filepath:}")
 
@@ -271,20 +293,22 @@ class CanvasSync:
         page = self.get_page_by_title(title)
         if page is None:
             logging.debug("Creating page '%s'", title)
-            return self.course.create_page(wiki_page={ 'title': title
-                                                     , 'body': html
-                                                     })
+            return self.course.create_page(
+                wiki_page={"title": title, "body": html}
+            )
 
         if page.body is None or not html_equiv(html, page.body):
             logging.debug("Updating page '%s'", title)
-            page.edit(wiki_page={'body': html})
+            page.edit(wiki_page={"body": html})
 
         return page
 
-    def render_template(self, source: TextSource, template_vars: Optional[dict]=None) -> str:
+    def render_template(
+        self, source: TextSource, template_vars: Optional[dict] = None
+    ) -> str:
         """Render a template using Jinja"""
         if isinstance(source, Path):
-            with open(self.root / source, 'r', encoding='utf8') as f:
+            with open(self.root / source, "r", encoding="utf8") as f:
                 text = f.read()
         else:
             text = source
@@ -296,14 +320,14 @@ class CanvasSync:
         env.filters["canvas_link"] = self.canvas_link
 
         # Add template variables
-        env.globals.update(self.config.get('vars', {}))
+        env.globals.update(self.config.get("vars", {}))
         if template_vars is not None:
             env.globals.update(template_vars)
 
         # Create and render template
         template = env.from_string(text)
 
-        return template.render(site=self.config.get('data', None))
+        return template.render(site=self.config.get("data", None))
 
     def canvas_link(self, value):
         page = self.get_page_by_title(value)
@@ -312,60 +336,66 @@ class CanvasSync:
 
         return page.html_url
 
-    def render_markdown(self, source: TextSource, template_vars: Optional[dict]=None) -> str:
+    def render_markdown(
+        self, source: TextSource, template_vars: Optional[dict] = None
+    ) -> str:
         """Render Markdown (using pandoc)"""
         jinja_text = self.render_template(source, template_vars)
 
         # Render using pandoc
-        html = pypandoc.convert_text(jinja_text,
-                                     to='html5+raw_html+smart',
-                                     format='md',
-                                     extra_args=['--mathjax'])
+        html = pypandoc.convert_text(
+            jinja_text,
+            to="html5+raw_html+smart",
+            format="md",
+            extra_args=["--mathjax"],
+        )
 
         # Upload all images
-        soup = BeautifulSoup(html, 'lxml')
+        soup = BeautifulSoup(html, "lxml")
 
-        for img in soup.find_all('img'):
+        for img in soup.find_all("img"):
             # Upload image file
             assert isinstance(source, Path)
 
-            _, file = self.upload_file(self.root / source.parent / img['src'])
+            _, file = self.upload_file(self.root / source.parent / img["src"])
 
             # Replace image source with uploaded image
             file_url = f"/courses/{self.course.id:}/files/{file.id:}/preview"
 
-            img['src'] = file_url
+            img["src"] = file_url
 
         return soup.prettify()
 
-    def sync(self, limits: Optional[List[str]]=None):
+    def sync(self, limits: Optional[List[str]] = None):
         """Synchronize course"""
         self.sync_syllabus(self.course)
 
         course_modules = self.course.get_modules()
 
-        for idx, module in enumerate(self.config['modules']):
+        for idx, module in enumerate(self.config["modules"]):
             if len(list(course_modules)) > idx:
                 course_module = course_modules[idx]
             else:
-                course_module = self.course.create_module(module={ 'name': module['name']
-                                                                 , 'position': idx
-                                                                 })
+                course_module = self.course.create_module(
+                    module={"name": module["name"], "position": idx}
+                )
 
             self.sync_module(module, course_module, pred=make_filter(limits))
 
     def sync_syllabus(self, course: Course):
         """Synchronize course syllabus"""
-        if 'syllabus' in self.config:
+        if "syllabus" in self.config:
             logging.debug("Rendering syllabus")
 
-            html = self.render_markdown(Path(self.config['syllabus']))
+            html = self.render_markdown(Path(self.config["syllabus"]))
 
             if not html_equiv(course.syllabus_body, html):
                 logging.debug("Updating course syllabus")
-                course.update(course={'syllabus_body': html})
+                course.update(course={"syllabus_body": html})
 
-    def find_module_item(self, item: Any, idx: int, module_items: List[ModuleItem]) -> Optional[ModuleItem]:
+    def find_module_item(
+        self, item: Any, idx: int, module_items: List[ModuleItem]
+    ) -> Optional[ModuleItem]:
         """Find a module item corresponding to an item dictionary.
 
         Args:
@@ -376,9 +406,11 @@ class CanvasSync:
         Returns:
             Optional[ModuleItem]: _description_
         """
-        if len(module_items) > idx and module_items[idx].type == item_type(item):
+        if len(module_items) > idx and module_items[idx].type == item_type(
+            item
+        ):
             # Items with the same title always match
-            if module_items[idx].title == item['title']:
+            if module_items[idx].title == item["title"]:
                 return module_items[idx]
 
             # Two sub-headers always match (we'll rename the subheader)
@@ -391,36 +423,51 @@ class CanvasSync:
             return None
 
         for course_item in module_items:
-             if course_item.type == item_type(item) and course_item.title == item['title']:
-                 return course_item
+            if (
+                course_item.type == item_type(item)
+                and course_item.title == item["title"]
+            ):
+                return course_item
 
         return None
 
-    def sync_module(self, module: dict, course_module: Module, pred: Optional[Callable[[str], bool]]=None):
+    def sync_module(
+        self,
+        module: dict,
+        course_module: Module,
+        pred: Optional[Callable[[str], bool]] = None,
+    ):
         if pred is not None and not pred(course_module.name):
             return
 
-        logging.debug("Synchronizing module '%s'", module['name'])
-        course_module.edit(module={ 'name': module['name']
-                                  , 'published': module.get('published', False)
-                                  })
+        logging.debug("Synchronizing module '%s'", module["name"])
+        course_module.edit(
+            module={
+                "name": module["name"],
+                "published": module.get("published", False),
+            }
+        )
 
         # Get all course module items
         course_module_items = list(course_module.get_module_items())
 
         # Flatten module items
-        module_items = flatten_items(module['items'])
+        module_items = flatten_items(module["items"])
 
         # Sync module items
         for idx, item in enumerate(module_items):
-            logging.debug("Looking for %s", item['title'])
-            course_module_item = self.find_module_item(item, idx, course_module_items)
+            logging.debug("Looking for %s", item["title"])
+            course_module_item = self.find_module_item(
+                item, idx, course_module_items
+            )
 
             if course_module_item is None:
                 logging.debug("Not found, creating")
-                course_module_item = self.create_module_item(course_module, item, idx)
+                course_module_item = self.create_module_item(
+                    course_module, item, idx
+                )
                 course_module_items.insert(idx, course_module_item)
-                #course_module_items = list(course_module.get_module_items())
+                # course_module_items = list(course_module.get_module_items())
             else:
                 logging.debug("Found %s", course_module_item.title)
 
@@ -429,128 +476,175 @@ class CanvasSync:
         # Delete extra course items
         course_module_items = list(course_module.get_module_items())
 
-        for course_module_item in course_module_items[len(module_items):]:
+        for course_module_item in course_module_items[len(module_items) :]:
             logging.debug("Deleting extra item: %s", course_module_item)
             course_module_item.delete()
 
-    def create_module_item(self, course_module: Module, item: dict, idx: int) -> ModuleItem:
+    def create_module_item(
+        self, course_module: Module, item: dict, idx: int
+    ) -> ModuleItem:
         the_type = item_type(item)
 
-        logging.debug("Creating module item (%s) '%s' at index %d", the_type, item['title'], idx)
+        logging.debug(
+            "Creating module item (%s) '%s' at index %d",
+            the_type,
+            item["title"],
+            idx,
+        )
 
         if the_type == "Page":
-            html = self.render_markdown(get_page_source(item),
-                                        template_vars=item.get('vars', None))
+            html = self.render_markdown(
+                get_page_source(item), template_vars=item.get("vars", None)
+            )
 
-            page = self.update_page_by_title(item['title'], html)
+            page = self.update_page_by_title(item["title"], html)
 
-            return course_module.create_module_item(module_item={ 'title': item['title']
-                                                                , 'type': "Page"
-                                                                , 'page_url': page.url
-                                                                , 'position': idx+1
-                                                                })
+            return course_module.create_module_item(
+                module_item={
+                    "title": item["title"],
+                    "type": "Page",
+                    "page_url": page.url,
+                    "position": idx + 1,
+                }
+            )
         elif the_type == "ExternalUrl":
-            return course_module.create_module_item(module_item={ 'title': item['title']
-                                                                , 'type': "ExternalUrl"
-                                                                , 'external_url': item['url']
-                                                                , 'position': idx+1
-                                                                })
+            return course_module.create_module_item(
+                module_item={
+                    "title": item["title"],
+                    "type": "ExternalUrl",
+                    "external_url": item["url"],
+                    "position": idx + 1,
+                }
+            )
         elif the_type == "SubHeader":
-            return course_module.create_module_item(module_item={ 'title': item['title']
-                                                                , 'type': "SubHeader"
-                                                                , 'position': idx+1
-                                                                })
+            return course_module.create_module_item(
+                module_item={
+                    "title": item["title"],
+                    "type": "SubHeader",
+                    "position": idx + 1,
+                }
+            )
         elif the_type == "File":
-            filepath: Path = self.root / Path(item['file'])
+            filepath: Path = self.root / Path(item["file"])
             _, file = self.upload_file(filepath)
 
-            return course_module.create_module_item(module_item={ 'title': item['title']
-                                                                , 'type': "File"
-                                                                , 'position': idx+1
-                                                                , 'content_id': file.id
-                                                                })
+            return course_module.create_module_item(
+                module_item={
+                    "title": item["title"],
+                    "type": "File",
+                    "position": idx + 1,
+                    "content_id": file.id,
+                }
+            )
         elif the_type == "Assignment":
-            assignment = self.get_assignment(item['title'])
+            assignment = self.get_assignment(item["title"])
 
             if assignment is None:
-                print(f"[red]Cannot find assignment {item['title']:}[/red]", file=sys.stderr)
+                print(
+                    f"[red]Cannot find assignment {item['title']:}[/red]",
+                    file=sys.stderr,
+                )
                 sys.exit(1)
 
-            return course_module.create_module_item(module_item={ 'title': item['title']
-                                                                , 'type': "Assignment"
-                                                                , 'position': idx+1
-                                                                , 'content_id': assignment.id
-                                                                })
+            return course_module.create_module_item(
+                module_item={
+                    "title": item["title"],
+                    "type": "Assignment",
+                    "position": idx + 1,
+                    "content_id": assignment.id,
+                }
+            )
         else:
             raise ValueError(f"Can't create item type {the_type:}")
 
-    def sync_module_item(self, course_module: Any, item: dict, idx: int, course_item: Any):
+    def sync_module_item(
+        self, course_module: Any, item: dict, idx: int, course_item: Any
+    ):
         the_type = item_type(item)
 
-        logging.debug("Synchronizing '%s' (%s) with '%s' (%s)",
-                      item['title'],
-                      the_type,
-                      course_item.title,
-                      course_item.type)
+        logging.debug(
+            "Synchronizing '%s' (%s) with '%s' (%s)",
+            item["title"],
+            the_type,
+            course_item.title,
+            course_item.type,
+        )
 
         if the_type != course_item.type:
-            raise ValueError(f"Cannot synchronize {the_type:} with {course_item.type:}")
+            raise ValueError(
+                f"Cannot synchronize {the_type:} with {course_item.type:}"
+            )
 
         if the_type == "Page":
-            html = self.render_markdown(get_page_source(item),
-                                        template_vars=item.get('vars', None))
-            page = self.update_page_by_title(item['title'], html)
+            html = self.render_markdown(
+                get_page_source(item), template_vars=item.get("vars", None)
+            )
+            page = self.update_page_by_title(item["title"], html)
 
-            course_item.edit(module_item={ 'page_url': page.url })
+            course_item.edit(module_item={"page_url": page.url})
         elif the_type == "ExternalUrl":
-            if course_item.external_url != item['url']:
-                course_item.edit(module_item={ 'external_url': item['url'], 'new_tab': False })
+            if course_item.external_url != item["url"]:
+                course_item.edit(
+                    module_item={"external_url": item["url"], "new_tab": False}
+                )
         elif the_type == "SubHeader":
             pass
         elif the_type == "File":
-            filepath: Path = self.root / Path(item['file'])
+            filepath: Path = self.root / Path(item["file"])
 
             if not filepath.exists():
-                print(f"[red]Not updating because file '{filepath:}' does not exist[/red]")
+                print(
+                    f"[red]Not updating because file '{filepath:}' does not exist[/red]"
+                )
             else:
                 _, file = self.upload_file(filepath)
 
-                file.update(hidden=not item.get('published', False))
+                file.update(hidden=not item.get("published", False))
         elif the_type == "Assignment":
-            assignment = self.get_assignment(item['assignment'])
+            assignment = self.get_assignment(item["assignment"])
 
             if assignment is None:
-                print(f"[red]Cannot find assignment {item['assignment']:}[/red]", file=sys.stderr)
+                print(
+                    f"[red]Cannot find assignment {item['assignment']:}[/red]",
+                    file=sys.stderr,
+                )
                 sys.exit(1)
 
-            course_item.edit(module_item={ 'content_id': assignment.id })
+            course_item.edit(module_item={"content_id": assignment.id})
 
-            if 'description' in item:
-                html = self.render_markdown(Path(item['description']),
-                                            template_vars=item.get('vars', None))
+            if "description" in item:
+                html = self.render_markdown(
+                    Path(item["description"]),
+                    template_vars=item.get("vars", None),
+                )
 
-                if assignment.description is None or not html_equiv(assignment.description, html):
-                    assignment.edit(assignment={'description': html })
+                if assignment.description is None or not html_equiv(
+                    assignment.description, html
+                ):
+                    assignment.edit(assignment={"description": html})
 
-            for date_attr in ['due_at', 'lock_at', 'unlock_at']:
+            for date_attr in ["due_at", "lock_at", "unlock_at"]:
                 if date_attr in item:
                     dt = parse_datetime(item[date_attr])
                     assignment.edit(assignment={date_attr: dt.isoformat()})
 
-            for attr in ['points_possible']:
+            for attr in ["points_possible"]:
                 if attr in item:
                     assignment.edit(assignment={attr: item[attr]})
         else:
             raise ValueError(f"Can't handle item type {the_type:}")
 
-        logging.debug("Updating %s '%s'", course_item.type, item['title'])
-        if 'assignment' in item:
-            title = item['assignment']
+        logging.debug("Updating %s '%s'", course_item.type, item["title"])
+        if "assignment" in item:
+            title = item["assignment"]
         else:
-            title = item['title']
+            title = item["title"]
 
-        course_item.edit(module_item={ 'title': title
-                                     , 'indent': item['indent']
-                                     , 'published': item.get('published', False)
-                                     , 'position': idx+1
-                                     })
+        course_item.edit(
+            module_item={
+                "title": title,
+                "indent": item["indent"],
+                "published": item.get("published", False),
+                "position": idx + 1,
+            }
+        )
