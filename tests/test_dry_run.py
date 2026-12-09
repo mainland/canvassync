@@ -9,7 +9,7 @@ import pytest
 import yaml
 from canvasapi.course import Course
 
-from canvassync import command_line
+from canvassync import cli
 from canvassync import course as course_module
 from canvassync.sync import CanvasSync
 
@@ -289,7 +289,7 @@ def test_cli_dry_run_prevents_writes(
         ],
     )
 
-    assert command_line.sync() == 0
+    assert cli.sync() == 0
     assert requester.paths == ["courses/42/modules"]
 
 
