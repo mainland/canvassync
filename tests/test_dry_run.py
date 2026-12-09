@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,8 @@ import pytest
 import yaml
 from canvasapi.course import Course
 
+from canvassync import command_line
+from canvassync import course as course_module
 from canvassync.sync import CanvasSync
 
 
@@ -246,6 +249,48 @@ def test_dry_run_updates_reorders_replaces_and_deletes_without_writes(
     assert "delete ModuleItem 'Lesson'" not in output
     assert "delete ModuleItem 'Quiz'" not in output
     assert requester.payloads == original
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_cli_dry_run_prevents_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet: bool
+) -> None:
+    sync, requester = make_sync(tmp_path, [{"name": "New module"}])
+
+    class FakeCanvas:
+        def __init__(self, api_url: str, api_key: str) -> None:
+            pass
+
+        def get_course(self, *args: Any, **kwargs: Any) -> Course:
+            return sync.course
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "api_url": "https://canvas.example",
+                "api_key": "test-token",
+                "course_id": 42,
+                "modules": [{"name": "New module"}],
+            }
+        )
+    )
+    monkeypatch.setattr(course_module, "Canvas", FakeCanvas)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "canvas-sync",
+            "--dry-run",
+            *(["--quiet"] if quiet else []),
+            "--config",
+            str(config),
+            "sync",
+        ],
+    )
+
+    assert command_line.sync() == 0
+    assert requester.paths == ["courses/42/modules"]
 
 
 @pytest.mark.parametrize(

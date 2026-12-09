@@ -62,6 +62,10 @@ Common commands:
   course IDs and SIS IDs when available.
 - `sync`: synchronize the configured syllabus, modules, pages, files, URLs,
   assignments, and classic quizzes.
+- `--dry-run sync`: report planned Canvas changes without applying them. The
+  option must precede the subcommand. Dry runs read Canvas and render local
+  content, including quiz YAML, but do not upload files or images, create or
+  update content, or delete module items or quiz questions.
 - `sync --limit TEXT`: synchronize only modules whose names match `TEXT`.
   Repeat `--limit` to match more than one module.
 - `sync --force-sync`: synchronize module items even for modules or items with

@@ -96,7 +96,7 @@ class Command(ABC):
             "--dry-run",
             action="store_true",
             default=False,
-            help="dry run",
+            help="report planned changes without writing to Canvas",
         )
 
         self.add_arguments(parser)
@@ -232,6 +232,7 @@ class SyncCommand(Command):
                     args.config,
                     root=args.root,
                     api_key=args.api_key,
+                    dry_run=args.dry_run,
                 )
             except yaml.YAMLError as exc:
                 print(exc, file=sys.stderr)
