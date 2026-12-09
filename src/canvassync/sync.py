@@ -612,7 +612,8 @@ class CanvasSync:
 
             if not filepath.exists():
                 print(
-                    f"[red]Not updating because file '{filepath:}' does not exist[/red]"
+                    "[red]Not updating because file "
+                    f"'{filepath:}' does not exist[/red]"
                 )
             else:
                 _, file = self.upload_file(filepath)
@@ -653,10 +654,7 @@ class CanvasSync:
             raise ValueError(f"Can't handle item type {the_type:}")
 
         logger.debug("Updating %s '%s'", course_item.type, item["title"])
-        if "assignment" in item:
-            title = item["assignment"]
-        else:
-            title = item["title"]
+        title = item["assignment"] if "assignment" in item else item["title"]
 
         course_item.edit(
             module_item={
