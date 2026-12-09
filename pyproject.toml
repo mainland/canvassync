@@ -76,6 +76,10 @@ extend-select = [
   "D",    # pydocstyle
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# Test names describe the behavior under test.
+"tests/**" = ["D1"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
@@ -83,6 +87,7 @@ convention = "google"
 docstring-code-format = true
 
 [tool.mypy]
+files = ["src", "tests"]
 mypy_path = "src"
 strict = true
 warn_unreachable = true
