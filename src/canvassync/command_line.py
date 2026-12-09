@@ -4,7 +4,6 @@ import re
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import pandas as pd
 import yaml
@@ -206,9 +205,9 @@ class SyncCommand(Command):
             if enrollment.type == "StudentEnrollment"
         ]
 
-        items: List[Tuple[str, str, str, str]] = []
+        items: list[tuple[str, str, str, str]] = []
 
-        sections: Dict[str, str] = {}
+        sections: dict[str, str] = {}
 
         for student in students:
             # Get student name

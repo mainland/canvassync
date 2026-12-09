@@ -2,11 +2,11 @@ import datetime
 import logging
 import re
 import sys
+from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple, TypeAlias
+from typing import Any, TypeAlias
 
-import canvasapi.exceptions
 import dateutil.parser
 import pypandoc
 import tzlocal
@@ -54,8 +54,8 @@ def parse_datetime(date: str) -> datetime.datetime:
 
 
 def make_filter(
-    keywords: Optional[List[str]], regexps: Optional[List[str]] = None
-) -> Optional[Callable[[str], bool]]:
+    keywords: list[str] | None, regexps: list[str] | None = None
+) -> Callable[[str], bool] | None:
     """Create a string filter predicate.
 
     The returned predicate returns true for any string that matches any of the
@@ -84,9 +84,9 @@ def make_filter(
     return lambda s: bool(pat.search(s))
 
 
-def flatten_items(items: List[dict], indent: int = 0) -> List[dict]:
+def flatten_items(items: list[dict], indent: int = 0) -> list[dict]:
     """Flatten nested module items"""
-    result: List[dict] = []
+    result: list[dict] = []
 
     for item in items:
         item["indent"] = indent
@@ -137,7 +137,7 @@ class CanvasSync:
     root: Path
     """Root path"""
 
-    def __init__(self, config_path: Path, root: Optional[Path] = None):
+    def __init__(self, config_path: Path, root: Path | None = None):
         with config_path.open("r", encoding="utf8") as f:
             self.config = yaml.safe_load(f)
 
@@ -175,7 +175,7 @@ class CanvasSync:
             self.course_sis, use_sis_id=True, **kwargs
         )
 
-    def get_assignment(self, name: str) -> Optional[Assignment]:
+    def get_assignment(self, name: str) -> Assignment | None:
         assignments = self.course.get_assignments()
 
         for assignment in assignments:
@@ -184,7 +184,7 @@ class CanvasSync:
 
         return None
 
-    def get_folder(self, folderpath: str) -> Optional[Folder]:
+    def get_folder(self, folderpath: str) -> Folder | None:
         for folder in self.course.get_folders():
             if folder.name == folderpath:
                 return folder
@@ -192,9 +192,9 @@ class CanvasSync:
         return None
 
     def get_file(
-        self, filename: str, parent_folder_path: Optional[str] = None
-    ) -> Optional[File]:
-        folder: Optional[Folder] = None
+        self, filename: str, parent_folder_path: str | None = None
+    ) -> File | None:
+        folder: Folder | None = None
 
         if parent_folder_path is not None:
             folder = self.get_folder(parent_folder_path)
@@ -214,7 +214,7 @@ class CanvasSync:
 
     def upload_file(
         self, filepath: Path, check_contents: bool = False
-    ) -> Tuple[bool, File]:
+    ) -> tuple[bool, File]:
         """Upload a file.
 
         If the file already exists on Canvas and does not need to be updated,
@@ -236,7 +236,7 @@ class CanvasSync:
         parent_folder_path: str = str(filepath.relative_to(self.root).parent)
 
         # See if a file by this name exists
-        file: Optional[File] = self.get_file(
+        file: File | None = self.get_file(
             filepath.name, parent_folder_path=parent_folder_path
         )
 
@@ -257,7 +257,7 @@ class CanvasSync:
                     logging.debug("File contents identical")
             else:
                 modified = datetime.datetime.fromtimestamp(
-                    filepath.stat().st_mtime, tz=datetime.timezone.utc
+                    filepath.stat().st_mtime, tz=datetime.UTC
                 )
 
                 if modified > file.modified_at_date:
@@ -280,7 +280,7 @@ class CanvasSync:
     def get_page(self, id_or_url: str) -> Page:
         return self.course.get_page(id_or_url)
 
-    def get_page_by_title(self, title: str) -> Optional[Page]:
+    def get_page_by_title(self, title: str) -> Page | None:
         pages = list(self.course.get_pages(search_term=title))
         if len(pages) == 0:
             return None
@@ -304,11 +304,11 @@ class CanvasSync:
         return page
 
     def render_template(
-        self, source: TextSource, template_vars: Optional[dict] = None
+        self, source: TextSource, template_vars: dict | None = None
     ) -> str:
         """Render a template using Jinja"""
         if isinstance(source, Path):
-            with open(self.root / source, "r", encoding="utf8") as f:
+            with open(self.root / source, encoding="utf8") as f:
                 text = f.read()
         else:
             text = source
@@ -337,7 +337,7 @@ class CanvasSync:
         return page.html_url
 
     def render_markdown(
-        self, source: TextSource, template_vars: Optional[dict] = None
+        self, source: TextSource, template_vars: dict | None = None
     ) -> str:
         """Render Markdown (using pandoc)"""
         jinja_text = self.render_template(source, template_vars)
@@ -366,7 +366,7 @@ class CanvasSync:
 
         return soup.prettify()
 
-    def sync(self, limits: Optional[List[str]] = None):
+    def sync(self, limits: list[str] | None = None):
         """Synchronize course"""
         self.sync_syllabus(self.course)
 
@@ -394,8 +394,8 @@ class CanvasSync:
                 course.update(course={"syllabus_body": html})
 
     def find_module_item(
-        self, item: Any, idx: int, module_items: List[ModuleItem]
-    ) -> Optional[ModuleItem]:
+        self, item: Any, idx: int, module_items: list[ModuleItem]
+    ) -> ModuleItem | None:
         """Find a module item corresponding to an item dictionary.
 
         Args:
@@ -435,7 +435,7 @@ class CanvasSync:
         self,
         module: dict,
         course_module: Module,
-        pred: Optional[Callable[[str], bool]] = None,
+        pred: Callable[[str], bool] | None = None,
     ):
         if pred is not None and not pred(course_module.name):
             return
@@ -494,7 +494,7 @@ class CanvasSync:
 
         if the_type == "Page":
             html = self.render_markdown(
-                get_page_source(item), template_vars=item.get("vars", None)
+                get_page_source(item), template_vars=item.get("vars")
             )
 
             page = self.update_page_by_title(item["title"], html)
@@ -577,7 +577,7 @@ class CanvasSync:
 
         if the_type == "Page":
             html = self.render_markdown(
-                get_page_source(item), template_vars=item.get("vars", None)
+                get_page_source(item), template_vars=item.get("vars")
             )
             page = self.update_page_by_title(item["title"], html)
 
@@ -615,7 +615,7 @@ class CanvasSync:
             if "description" in item:
                 html = self.render_markdown(
                     Path(item["description"]),
-                    template_vars=item.get("vars", None),
+                    template_vars=item.get("vars"),
                 )
 
                 if assignment.description is None or not html_equiv(
